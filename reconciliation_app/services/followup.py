@@ -249,6 +249,7 @@ def cache_save(path: Path, entries: dict, keep=None) -> None:
 # for each item the latest decision wins (by its time), a decision taken back is kept as an empty one with its time,
 # the dashboard's update is the latest one, and each person's file keeps their name (shown in "Decided by").
 PREFIX = "Follow-up decisions"
+FAILED_BOTH = "Failed on both sides"       # 30/11/2026: no money arrived; once published, off the dashboard's Latest
 AT = "%Y-%m-%d %H:%M:%S"                     # the time saved with each change (to the second: the latest one wins)
 
 
@@ -363,10 +364,14 @@ def publish(client, root_id: str, who: str, scope=None, name: str = "") -> dict:
     scope: the keys of the items shown on the Follow-up page (the period and bank chosen): only they are updated,
     the dashboard keeps what it had for the others. None: every item."""
     merged, files = _read(client, root_id)
-    now = {k for k, d in merged["decisions"].items() if d.get("decision") == "Received later"}
-    kept = set(merged["dashboard"].get("keys") or [])
-    keys = now if scope is None else (kept - set(scope)) | (now & set(scope))
-    board = {"at": datetime.now().strftime(AT), "by": who or "unknown", "keys": sorted(keys)}
+
+    def as_of(decision, field):
+        now = {k for k, d in merged["decisions"].items() if d.get("decision") == decision}
+        kept = set(merged["dashboard"].get(field) or [])
+        return sorted(now if scope is None else (kept - set(scope)) | (now & set(scope)))
+    # 30/11/2026: also the items "Failed on both sides" (no money arrived: taken off processed and pending)
+    board = {"at": datetime.now().strftime(AT), "by": who or "unknown", "keys": as_of("Received later", "keys"),
+             "failed": as_of(FAILED_BOTH, "failed")}
     _save_own(client, root_id, files, who, name, lambda data: data.__setitem__("dashboard", board))
     return board
 
