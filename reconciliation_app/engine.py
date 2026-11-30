@@ -2145,6 +2145,11 @@ def _write_report(path: Path, blocks, sheets, bank=None, reconciled_on=None, mer
             for sheet in summary_sheets:
                 _write_summary(writer.sheets[sheet], [(h, t) for s, h, t in blocks if s == sheet], reconciled_on,
                                merchants)
+            # 30/11/2026: a bank's own tables under the blocks of its first Summary (Cards: per gateway and account)
+            if summary_sheets and bank is not None and hasattr(get_bank(bank), "summary_extra"):
+                ws = writer.sheets[summary_sheets[0]]
+                for title, table in get_bank(bank).summary_extra(sheets).items():
+                    _write_table(ws, ws.max_row + 4, 1, title, table)
             for old in {NOT_FOUND_SHEET} | OLD_SHEETS:             # left over in a report made before
                 if old in writer.book.sheetnames and old not in sheets:
                     del writer.book[old]
