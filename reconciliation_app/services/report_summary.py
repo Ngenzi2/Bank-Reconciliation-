@@ -39,7 +39,8 @@ BANK_SUFFIX = "_dashboard_summary.json"
 MIME = "application/json"
 # 18/11/2026: the Google account whose app keeps each bank's summary file (the one who reconciles the bank)
 KEEPERS = {"BPR": "d.teta@irembo.com", "ECO": "d.teta@irembo.com",
-           "BK": "d.ngenzi@irembo.com", "BOA": "d.ngenzi@irembo.com", "IM": "d.ngenzi@irembo.com"}
+           "BK": "d.ngenzi@irembo.com", "BOA": "d.ngenzi@irembo.com", "IM": "d.ngenzi@irembo.com",
+           "CARD": "d.ngenzi@irembo.com"}                       # 30/11/2026: card payments
 
 
 def keeps(client, code: str) -> bool:
