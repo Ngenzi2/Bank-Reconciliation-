@@ -1,6 +1,7 @@
 """Dashboard ⚙ Figures (24/11/2026): "As reported" = the saved reports; "Latest" = plus the pending items marked
 "Received later", as of the last "Update the dashboard" on the Follow-up page (here a fake Drive)."""
 import pandas as pd
+import pytest
 
 from services import dashboard as d
 from services import dashboard_view, followup
@@ -69,3 +70,32 @@ def test_update_the_dashboard_for_the_period_and_bank_chosen_only():
     pub = followup.publish(drive, "root", "bob@irembo.com", scope=["nov_im"])     # November · I&M only
     assert pub["keys"] == ["nov_im", "oct_im"]                  # October stays as it was until it is updated
     assert followup.publish(drive, "root", "bob@irembo.com", scope=["oct_im", "oct_eco"])["keys"] == ["nov_im", "oct_eco"]
+
+
+def test_failed_on_both_sides_leaves_processed_the_money_and_pending():
+    """30/11/2026: an item decided "Failed on both sides" (published): no money arrived, so in the Latest figures it
+    leaves processed, the money collected and pending; the received figures stay the report's own."""
+    month = fact()
+    items = [item("f", amount=500_000, paid="2026-10-08")]
+    new = d.with_followup([month], items, {"f": {"decision": followup.FAILED_BOTH}})[0]
+    assert new.counts["processed"]["RWF"] == 99 and new.amounts["processed"]["RWF"] == 1_566_895_147.0
+    assert new.counts["pending"]["RWF"] == 2 and new.amounts["pending"]["RWF"] == 1_000_000.0
+    assert new.counts["received"]["RWF"] == 97 and "later" not in new.counts
+    assert month.counts["processed"]["RWF"] == 100                       # the facts read are never changed
+
+
+def test_update_the_dashboard_publishes_the_failed_ones_too():
+    drive = FakeDrive()
+    followup.save_decisions(drive, "root", {"a": {"decision": "Received later", "comment": ""},
+                                            "f": {"decision": followup.FAILED_BOTH, "comment": ""}}, "ann@irembo.com")
+    board = followup.publish(drive, "root", "ann@irembo.com")
+    assert board["keys"] == ["a"] and board["failed"] == ["f"]
+    assert followup.load_published(drive, "root")["failed"] == ["f"]
+
+
+@pytest.mark.skip(reason="pending line switched off for now (30/11/2026)")
+def test_the_success_rate_counts_the_invoices_still_new_or_expired():
+    now = {"processed": 100, "received": 97, "sla": 0, "pending": 3, "amounts": {"RWF": {"processed": 1.0}},
+           "pending_open": {"RWF": 2}}
+    html = dashboard_view.kpi_cards(now, None, None)
+    assert "<b>2</b> pending" in html                                    # not the report's 3 (one had no invoice)
