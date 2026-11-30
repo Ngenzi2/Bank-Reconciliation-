@@ -300,7 +300,7 @@ st.markdown(f"""
   [data-testid="stSelectboxVirtualDropdown"] > div {{max-height: 80px !important; overflow-y: auto !important;}}
   section[data-testid="stSidebar"] [data-testid="stSelectbox"] input {{cursor: pointer; caret-color: transparent;}}
   /* a wider side panel with a larger page menu (Dashboard, Reconciliation, Reports, Bank Management, Settings) */
-   section[data-testid="stSidebar"] {{width: 330px !important; min-width: 330px !important;}}
+   section[data-testid="stSidebar"] {{width: 300px !important; min-width: 300px !important;}}
   /* closed: Streamlit slides the panel only by its own width (300px), so the wider panel is hidden entirely */
   section[data-testid="stSidebar"][data-collapsed="true"],
   section[data-testid="stSidebar"][aria-expanded="false"] {{width: 0 !important; min-width: 0 !important;
@@ -704,6 +704,9 @@ st.markdown(f"""
   .st-key-dash_drops [data-testid="stElementContainer"]:has(.dash-vs) [data-testid="stMarkdownContainer"],
   .st-key-dash_drops [data-testid="stElementContainer"]:has(.dash-vs) [data-testid="stMarkdown"] {{margin: 0 !important;
       padding: 0 !important; display: flex; align-items: center;}}
+  /* 30/11/2026: the two drop-downs fill the rest of the line, never narrower than both readable (then they wrap) */
+  .st-key-dash_tools > .st-key-dash_drops {{flex: 1 1 340px; min-width: 340px !important; margin-left: 14px;}}
+  .st-key-dash_drops [data-testid="stSelectbox"] {{flex: 1 1 0; min-width: 145px;}}
   .st-key-dash_tools > div, .st-key-dash_tools [data-testid="stPopover"],
   .st-key-dash_tools button[data-testid="stPopoverButton"] , .st-key-dash_gear button[data-testid="stPopoverButton"] {{flex-shrink: 0; min-width: max-content;}}
   .st-key-dash_tools button[data-testid="stPopoverButton"] , .st-key-dash_gear button[data-testid="stPopoverButton"] {{padding: 0 .65rem; width: auto !important;}}
@@ -809,7 +812,7 @@ with st.container(key="theme_default"):
 #    toast           a short message shown once after the next reload
 # =====================================================================================================================
 # keep the step-1 choices when other steps are shown (Streamlit forgets widget values that are not on screen)
-for _k in ("report_label", "picked", "compare", "bank_code"):
+for _k in ("report_label", "picked", "compare", "bank_code", "card_gateway"):
     if _k in state:
         state[_k] = state[_k]
 if "pending" in state:                     # changes asked by a button (applied before the widgets are drawn)
@@ -1063,6 +1066,41 @@ def checkout_all(invoices: list) -> dict:
     return {i: checker.answer(i) for i in invoices}
 
 
+def one_gateway() -> str:
+    """30/11/2026: Cards with one gateway chosen in step 1 ("CyberSource" / "MPGS"); "" for all gateways or a bank."""
+    g = state.get("card_gateway") or "All"
+    return g if bank.CODE == "CARD" and g != "All" else ""
+
+
+def card_gateway_files(acc):
+    """The files of the check and of the run: for Cards with one gateway chosen, its gateway exports keep that
+    gateway's rows only (marked "only_gateway": step 3 then lists that gateway's accounts only), and the IremboPay
+    file keeps the payments made through it (MPGS: a SESSION... reference, CyberSource: 22 digits) and the other
+    rows of the invoices that gateway tried (30/11/2026)."""
+    g = one_gateway()
+    if not g:
+        return acc
+    import dataclasses
+    out, tried = [], set()
+    for f in acc:
+        if f.kind == "bank":
+            data = f.data[f.data["Gateway"].eq(g)]
+            if data.empty:
+                continue
+            tried |= set(data["Invoice"].dropna().astype(str))
+            f = dataclasses.replace(f, data=data.reset_index(drop=True), rows=len(data),
+                                    balances={**(f.balances or {}), "only_gateway": g})
+        out.append(f)
+    for n, f in enumerate(out):
+        if f.kind == "payments" and "provider_reference" in f.data:
+            ref = f.data["provider_reference"].fillna("").astype(str).str.strip()
+            route = ref.map(lambda r: "MPGS" if r.startswith("SESSION") else "CyberSource"
+                            if r.isdigit() and len(r) == 22 else "")
+            keep = route.eq(g) | (route.eq("") & f.data["invoice_number"].astype(str).isin(tried))
+            out[n] = dataclasses.replace(f, data=f.data[keep].reset_index(drop=True), rows=int(keep.sum()))
+    return out
+
+
 def run_reconciliation(acc):
     """engine.run for the current period, with the report written in the session's temporary folder. When a report
     is made, its Excel and PDF are read into memory (state.report_mem) and the file is deleted; the previous report
@@ -1081,6 +1119,7 @@ def run_reconciliation(acc):
             checkout = checkout_all(engine.statement_invoices(acc, bank, period))
         # 13/11/2026: the currency the checkout gave (open invoices); used by Ecobank and BPR (CURRENCY_FROM_CHECKOUT)
         currencies = irembopay_checker().currencies()
+        acc = card_gateway_files(acc)            # 30/11/2026: Cards, one gateway alone: only its charges
         res = engine.run(BASE_DIR, period, acc, sla_days=sla_days, compare=compare, bank=bank,
                          report_dir=session.private(), previous_report=prev_file, checkout=checkout,
                          checkout_currency=currencies)
@@ -1238,6 +1277,65 @@ def auto_delivery(res, mem):
     Drive keeps its earlier content in the file's version history) and, once Drive has confirmed every file, the
     team message (services/slack_message.build_blocks, with the report's link) is sent to Slack. Each happens once
     per report; what happened is shown, with Retry when something failed and "Send again" for a manual resend."""
+    if one_gateway():                            # 30/11/2026: a report of one card gateway alone
+        g = one_gateway()
+        gkey = (mem["name"], g, hashlib.md5(mem["xlsx"]).hexdigest())
+        gdone = state.setdefault("gw_done", {}).setdefault(gkey, {})
+        st.info(f"Report of **{g} alone**: saved and sent only when you click, under its own name "
+                f"(\"… - {g} only\"). The dashboard keeps the report of all gateways.", icon=":material/info:")
+        stem = mem["name"].rsplit(".", 1)[0] + f" - {g} only"
+        d1, d2, d3, d4 = st.columns([1, 1, 1.6, 1.6])
+        d1.download_button("Excel", mem["xlsx"], file_name=f"{stem}.xlsx", icon=":material/download:",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="gw_xlsx")
+        if mem.get("pdf"):
+            d2.download_button("PDF", mem["pdf"], file_name=f"{stem}.pdf", icon=":material/download:",
+                               mime="application/pdf", key="gw_pdf")
+        client, problem = drive_client()
+        root = config.load().reports_root_folder_id
+        saved = [r for r in gdone.get("saved", []) if r.ok]
+        if d3.button("☁ Save to Google Drive", key="gw_save", type="primary" if not saved else "secondary",
+                     width="stretch", disabled=client is None or not root,
+                     help=f"Saves the Excel and the PDF as \"{stem}\" in "
+                          f"{report_history.drive_location(bank, period)}/" if client is not None and root
+                     else "Google Drive is not set up (Settings → Google Drive)"):
+            with irembo_loading("Saving the report to Google Drive…"):
+                gdone["saved"] = report_history.save_part_report(
+                    client, root, bank, period, {e: mem[e] for e in ("xlsx", "pdf") if mem.get(e)}, g)
+            st.rerun()
+        url = slack.load_webhook()
+        if d4.button("💬 Send to Slack", key="gw_send", width="stretch", disabled=not saved or not url,
+                     help="Posts the summary with the links of the files saved on Drive" if url
+                     else "No Slack webhook is set (Settings → Slack)"):
+            class _Part:                             # the title names the gateway: "Card payments – MPGS"
+                def __getattr__(self, name):
+                    return getattr(bank, name)
+                FULL_NAME = f"{bank.FULL_NAME} – {g}"
+            links = {("xlsx" if r.name.lower().endswith(".xlsx") else "pdf"):
+                     f"https://drive.google.com/file/d/{r.file.id}/view" for r in saved if r.file is not None}
+            with irembo_loading("Sending the message to Slack…"):
+                for native in (True, False):
+                    payload = slack_message.build_blocks(_Part(), period, res.blocks, res.merchants, links, res.ran_at,
+                                                         native, notes=[])
+                    try:
+                        slack.send_payload(payload, url)
+                        gdone.update(sent_at=pd.Timestamp.now(), error=None)
+                        break
+                    except slack.SlackError as err:
+                        gdone.update(error=str(err))
+                        if "invalid_blocks" not in str(err) and "400" not in str(err):
+                            break
+            st.rerun()
+        for r in gdone.get("saved", []):
+            if r.ok:
+                st.markdown(f"✅ Saved **{r.name}** · [open](https://drive.google.com/file/d/{r.file.id}/view)"
+                            + (" · replaced the earlier one" if r.replaced else ""))
+            else:
+                st.error(f"Not saved: {r.name}. {r.error}", icon="⚠️")
+        if gdone.get("sent_at") is not None:
+            st.markdown(f"✅ Sent to Slack at **{gdone['sent_at']:%H:%M}**")
+        elif gdone.get("error"):
+            st.error(f"Not sent: {gdone['error']}", icon="⚠️")
+        return
     key = (mem["name"], hashlib.md5(mem["xlsx"]).hexdigest())        # this very report (a new run = a new report)
     done = state.setdefault("auto_done", {}).setdefault(key, {})
     client, problem = drive_client()
@@ -1931,9 +2029,7 @@ PAGES = {"dashboard": st.Page(_page_dashboard, title="Dashboard", icon=":materia
          "settings": st.Page(_page_settings, title="Settings", icon=":material/settings:", url_path="settings")}
 # the side menu in two parts: the daily work, and the settings
 _current = st.navigation({"Workspace": [PAGES["reconciliation"], PAGES["dashboard"], PAGES["reports"],
-                                        PAGES["followup"], 
-                                        # PAGES["cards"]
-                                            ],
+                                        PAGES["followup"]],          # 30/11/2026: Cards is on Reconciliation
                           "Configuration": [PAGES["banks"], PAGES["settings"]]})
 PAGE = next(k for k, pg in PAGES.items() if pg.title == _current.title)
 if state.get("goto") in PAGES and state.goto != PAGE:    # a page asked for (e.g. a test, or a link in the app)
@@ -2420,6 +2516,7 @@ def dashboard_page():
         pass
     pub = state.get("fu_published") or {}
     pub_dec = {k: {"decision": "Received later"} for k in pub.get("keys") or []}
+    pub_dec.update({k: {"decision": followup.FAILED_BOTH} for k in pub.get("failed") or []})   # 30/11/2026
     latest = state.get("dash_figures") == "latest"
     if latest:
         facts = dashboard.with_followup(facts, fu_items, pub_dec)
@@ -2478,13 +2575,15 @@ def dashboard_page():
         with st.container(key="dash_bank_tabs", width="content"):     # All | ☑ I&M | ☑ Ecobank | ☑ Bank of Africa | ...
             st.segmented_control("Bank", ["All"] + all_codes, selection_mode="multi", key="dash_banks",
                                  on_change=_bank_ticks, args=(all_codes,), label_visibility="collapsed",
-                                 format_func=lambda c: "All" if c == "All" else engine.BANKS[c].NAME)
+                                 format_func=lambda c: "All" if c == "All" else {"BOA": "BOA"}.get(c, engine.BANKS[c].NAME))
             # each bank's tick box in its colour (the colours of the charts, e.g. "Processed by bank")
             st.html("<style>" + "".join(
                 f'.st-key-dash_bank_tabs [data-testid="stButtonGroup"] button:nth-of-type({i + 2}) {{--tick: {bank_color(c)};}}'
                 for i, c in enumerate(all_codes)) + "</style>")
         # the drop-downs together, after the bank tabs
-        with st.container(key="dash_drops", horizontal=True, vertical_alignment="center", gap="small", width="content"):
+        # 30/11/2026: the two drop-downs share the rest of the line (next to the banks, or the whole next line on a
+        # narrow screen), so no empty space is left on the right
+        with st.container(key="dash_drops", horizontal=True, vertical_alignment="center", gap="small", width="stretch"):
             short_p = lambda k: ((lambda m, n: f"Week {n} · {m:%b %Y}")(*engine.week_number(k)) if kind == "week"
                                  else dashboard.describe(kind, k))
             # the period and what it is compared with: two drop-downs side by side, in the bar (24/10/2026)
@@ -2493,11 +2592,11 @@ def dashboard_page():
                              on_change=lambda: chosen.__setitem__(kind, state[drop_key]),
                              format_func=lambda k: "📅 " + short_p(k) + (
                                  "" if dashboard.is_complete(facts, kind, k, pick_banks) else " · partial"),
-                             width=160, help="The period shown")
+                             width="stretch", help="The period shown")
             st.markdown('<div class="dash-vs">vs</div>', unsafe_allow_html=True)
             st.selectbox("Compared with", ["none"] + vs_options, key=vs_key, label_visibility="collapsed",
                          format_func=lambda k: "No comparison" if isinstance(k, str) else short_p(k),
-                         width=160, help="The period it is compared with (or none)")
+                         width="stretch", help="The period it is compared with (or none)")
             download_pop = None          # 24/10/2026: the ⬇ button is removed from the bar (each chart has its PDF)
     with gear_row:
         with st.popover("⚙", width="content", help="Currency, refresh, targets, reset, share on Slack"):
@@ -2588,6 +2687,13 @@ def dashboard_page():
     fu = {"followed": True, "summary": fu_sum, "open_money": followup.money(fu_sum["open_amount"]),
           "unit": kinds[kind].lower(), "types": ("Pending",)}
     later = dashboard.later_amounts(fu_items, pub_dec, first, p_end, banks) if latest else None
+    # 30/11/2026: the SUCCESS RATE card's pending = the invoices still NEW or EXPIRED in IremboPay (an item with no
+    # invoice number is not counted); with Latest, less the items received later or failed on both sides (published)
+    open_inv = [i for i in fu_here if i["invoice"] and str(i.get("status", "")).upper() in ("NEW", "EXPIRED")
+                and (cur == "All" or i["currency"] == cur) and not (latest and i["key"] in pub_dec)]
+    now = {**now, "pending_open": {}}
+    for i in open_inv:
+        now["pending_open"][i["currency"]] = now["pending_open"].get(i["currency"], 0) + 1
     kpis = dashboard_view.kpi_cards(now, before, fu, later=later)          # the page's PDF: every card
     st.html(dashboard_view.kpi_cards(now, before, fu, per_view=3, later=later))   # 12/11/2026: 3 cards, ‹ › for the others
 
@@ -3104,13 +3210,20 @@ def followup_page():
     if state.get("fu_view2") == "Resolved":                       # 27/11/2026: Resolved lists every type
         kinds_now = "All"
     pick_now = state.get("fu_bank") if state.get("fu_bank") in banks_here else "All"
+    # 30/11/2026: the currency chosen (the cards, the progress and the list follow it; Update Dashboard does not)
+    curs_here = sorted({str(i.get("currency") or "") for i in items} - {""}, key=lambda c: (c != "RWF", c != "USD", c))
+    cur_now = state.get("fu_cur") if state.get("fu_cur") in curs_here else "All"
+    in_cur = lambda i: cur_now == "All" or i.get("currency") == cur_now
     # 24/11/2026: the dashboard's "Latest" figures add the items received later only once someone clicks here; a
     # decision saved afterwards waits for the next click
     # 24/11/2026: only the period and the bank chosen here (the items shown): the others stay as they were
     pub = state.get("fu_published") or {}
     in_view = {i["key"] for i in items if pick_now == "All" or i["bank"] == pick_now}
     now_keys = {k for k in in_view if decisions.get(k, {}).get("decision") == "Received later"}
-    waiting = len(now_keys ^ (set(pub.get("keys") or []) & in_view))
+    # 30/11/2026: the items "Failed on both sides" are published too (they leave the dashboard's Latest figures)
+    now_failed = {k for k in in_view if decisions.get(k, {}).get("decision") == followup.FAILED_BOTH}
+    waiting = (len(now_keys ^ (set(pub.get("keys") or []) & in_view))
+               + len(now_failed ^ (set(pub.get("failed") or []) & in_view)))
     where = f"{period_txt} · {engine.bank_name(pick_now) if pick_now != 'All' else 'all banks'}"
     # the button in the IremboPay colours, small: dark teal, lime-green text, the count in an outlined pill; the
     # button and the line under it in one box on the right, as wide as the button: the line from edge to edge
@@ -3127,7 +3240,8 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
     if t3.button(f"Update Dashboard{f' `{waiting:,}`' if waiting else ''}", icon=":material/sync:", key="fu_publish",
                  width="content", disabled=not waiting,
                  help=f"Updates the dashboard for {where} only: its Latest figures (⚙ Figures) add the items "
-                      "marked Received later as of this click. " + (f"Last update: {followup.decided_by(pub, state.get('fu_names') or {})}." if pub.get("at") else "Never updated yet.")):
+                      "marked Received later, and take off the items marked Failed on both sides (no money "
+                      "arrived: off processed, the amount collected and pending), as of this click. " + (f"Last update: {followup.decided_by(pub, state.get('fu_names') or {})}." if pub.get("at") else "Never updated yet.")):
         try:
             with irembo_loading("Updating the dashboard on Google Drive…"):
                 state.fu_published = followup.publish(client, root, current_user(), in_view, current_user_name())
@@ -3137,11 +3251,12 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
         except DriveError as err:
             st.error(str(err), icon="⚠️")
     # 24/11/2026: under the button, the items received later already on the dashboard and those waiting for a click
-    shown = len(now_keys & set(pub.get("keys") or []))
+    shown = len(now_keys & set(pub.get("keys") or [])) + len(now_failed & set(pub.get("failed") or []))
     if shown or waiting:
         t3.html(f'<div style="display:flex;justify-content:space-between;font-size:12px;color:#5E7378">'
                 f'<span>{shown:,} on the dashboard</span><span>·</span><span>{waiting:,} waiting</span></div>')
-    scope = [i for i in items if (kinds_now == "All" or i["type"] == kinds_now) and (pick_now == "All" or i["bank"] == pick_now)]
+    scope = [i for i in items if (kinds_now == "All" or i["type"] == kinds_now) and (pick_now == "All" or i["bank"] == pick_now)
+             and in_cur(i)]
     # 17/11/2026: the pending items can be chosen by what IremboPay says now (the background check below), once every
     # invoice of the Type and Bank chosen is checked; the cards follow that choice too
     checker = irembopay_checker()
@@ -3186,13 +3301,14 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
     by_bank = sorted(((engine.bank_name(b), d, n) for b, (d, n) in per_bank.items()), key=lambda r: (-(r[1] + r[2]), r[0]))
     label = " · ".join(v for v in (period_txt[:1].upper() + period_txt[1:], kinds_now if kinds_now != "All" else "",
                                    says_now if says_now != "All" else "",
-                                   engine.bank_name(pick_now) if pick_now != "All" else "All banks") if v)
+                                   engine.bank_name(pick_now) if pick_now != "All" else "All banks",
+                                   cur_now if cur_now != "All" else "") if v)
     # 27/11/2026: Show -> Resolved: the card shows the resolved items only (nothing about the pending ones)
     st.html(dashboard_view.followup_progress(sm["resolved"], sm["total"], received, sm["open_amount"], by_bank, label,
                                              only_resolved=state.get("fu_view2") == "Resolved"))
 
     # ---- the list: filters, then one row per item (the decision and the comment can be changed)
-    f1, f2, f4, f3 = st.columns([1.1, 1.9, 1.5, 1.5])
+    f1, f2, f4, f3, f5 = st.columns([1.1, 1.9, 1.5, 1.3, 1.1])
     show = f1.segmented_control("Show", ["Pending", "Resolved"], default="Pending",
                                 key="fu_view2") or "Pending"
     # 27/11/2026: the type is shown as "Pending notification", never confused with Show -> Pending (no decision yet);
@@ -3221,9 +3337,14 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
         status = says_now
     pick = f3.selectbox("Bank", ["All"] + banks_here, key="fu_bank",
                         format_func=lambda c: "All banks" if c == "All" else engine.bank_name(c))
+    if state.get("fu_cur") not in ["All"] + curs_here + [None]:
+        del state["fu_cur"]                                  # a currency no longer listed: back to All
+    cur = f5.selectbox("Currency", ["All"] + curs_here, key="fu_cur",
+                       format_func=lambda c: "All currencies" if c == "All" else c)
     rows = [i for i in items
             if (show == "All" or (show == "Pending") == (not decisions.get(i["key"], {}).get("decision")))
             and (kinds == "All" or i["type"] == kinds) and (pick == "All" or i["bank"] == pick)
+            and (cur == "All" or i.get("currency") == cur)
             and (status == "All" or says(i) == status)]
     # 18/11/2026: 🔍 Search (below the table): the rows holding the text (invoice, reference, merchant, amount, ...)
     query = str(state.get("fu_search") or "").strip().lower()
@@ -3499,7 +3620,7 @@ def cards_page():
         st.caption("Choose at least one account and a From date before the To date.")
         return
     res = cards.reconcile(pay, gw, a, b, accounts=pick)
-    c0, c1, c2, c3 = st.columns(4)
+    c0, c1, c2, c3, c4 = st.columns(5)
     c0.metric("Successful", f"{res['successful']:,}", help=cards._money(res["successful_amounts"]), border=True)
     c1.metric("Failed on the gateway", f"{res['failed']:,}", border=True,
               help=" · ".join(f"{k}: {n:,}" for k, n in res["afterwards"].items())
@@ -3507,6 +3628,9 @@ def cards_page():
     c2.metric("Need checking", f"{res['issues']:,}", border=True,
               help="Charged but not paid in IremboPay · paid in IremboPay but not charged · different amount")
     c3.metric("Charged then reversed", f"{len(res['frames']['Charged then reversed']):,}", border=True)
+    # 30/11/2026: an invoice charged twice by the card gateway: the extra charge is to refund
+    c4.metric("Charged more than once", f"{res.get('charged_twice', 0):,}", border=True,
+              help="To refund: " + cards._money(res.get("to_refund", {})))
     first_t, last_t = res["covered"]
     i_first, i_last = res["irembopay_covers"]
     st.caption(f"Successful amount: {cards._money(res['successful_amounts'])} · the gateway files cover "
@@ -3520,13 +3644,25 @@ def cards_page():
     with d2.expander("Summary for Slack (copy)"):
         st.code(cards.slack_text(res), language=None)
     names = ["Successful", "Failed", "Failed tries", "Charged, not paid in IremboPay", "Paid in IremboPay, not charged",
-             "Different amount", "Charged then reversed"]
-    for tab, name in zip(st.tabs([f"{n} ({len(res['frames'][n]):,})" for n in names]), names):
+             "Different amount", "Charged then reversed", cards.CHARGED_TWICE]
+    labels = [f"{n} ({len(res['frames'][n]):,})" for n in names] + ["Per merchant"]
+    tabs = st.tabs(labels)
+    for tab, name in zip(tabs, names):
         with tab:
             if name == "Failed" and len(res["errors"]):
                 st.dataframe(res["errors"].rename("Failed invoices").rename_axis("Error").reset_index(),
                              hide_index=True, width="content")
+            if name == "Failed tries" and len(res["frames"][name]):     # 30/11/2026: why cards are declined
+                st.caption("Why cards are declined, most frequent first (every failed try)")
+                st.dataframe(cards.decline_reasons(res), hide_index=True, width="content",
+                             column_config={"%": st.column_config.NumberColumn(format="percent")})
+            if name == cards.CHARGED_TWICE and len(res["frames"][name]):
+                st.caption("Each charge of an invoice charged more than once. The one IremboPay recorded is kept; "
+                           "the others are to refund: " + cards._money(res.get("to_refund", {})))
             st.dataframe(res["frames"][name], hide_index=True, width="stretch")
+    with tabs[-1]:                                                       # 30/11/2026: successful payments per merchant
+        st.dataframe(cards.merchant_table(res), hide_index=True, width="stretch",
+                     column_config={"%": st.column_config.NumberColumn(format="percent")})
 
 
 if PAGE == "cards":
@@ -4159,6 +4295,14 @@ elif state.step == 1:
         if MANY_BANKS:
             st.segmented_control("Bank", list(engine.BANKS), key="bank_code", selection_mode="single",
                                  format_func=engine.bank_name)
+            if bank.CODE == "CARD":           # 30/11/2026: all the card gateways, or one of them alone
+                if state.get("card_gateway") not in ["All"] + bank.GATEWAYS:
+                    state.card_gateway = "All"
+                st.segmented_control("Gateway", ["All"] + bank.GATEWAYS, key="card_gateway",
+                                     selection_mode="single",
+                                     help="All = CyberSource (bokc00052, bokc00053) and MPGS (BOK000181, BOK000182). "
+                                          "A report of one gateway alone is for download: it is not saved on Drive "
+                                          "nor sent to Slack, so the dashboard keeps the report of all gateways.")
         else:
             st.markdown(f"**Bank:** {bank.FULL_NAME}")
         if state.result is not None and state.result.bank != bank.CODE:     # bank changed: old result no longer valid
@@ -4250,7 +4394,8 @@ if state.step == 1 and not state.get("no_tx_preview") and STEP1_UPLOAD:     # �
     u1, u2 = st.columns(2)
     with u1.container(border=True, key="up_bank_card"):        # 1. bank statements: from this computer
         st.markdown(f'<div class="up-head"><div class="up-tile">{UP_SVG["bank"]}</div><div>'
-                    f'<div class="up-title">1. Bank statement</div><div class="up-sub">{_esc(bank.FULL_NAME)}</div>'
+                    f'<div class="up-title">1. {"Gateway exports" if bank.CODE == "CARD" else "Bank statement"}</div>'
+                    f'<div class="up-sub">{_esc(bank.FULL_NAME)}</div>'
                     f'</div></div>', unsafe_allow_html=True)
         bank_src, from_drive_bank = "This computer", []
         if engine.option(bank, "DRIVE_STATEMENTS", ""):            # Ecobank: Google Drive or this computer
@@ -4301,11 +4446,15 @@ if state.step == 1 and not state.get("no_tx_preview") and STEP1_UPLOAD:     # �
                         unsafe_allow_html=True)
         elif bank_src == "This computer":
             # the upload area on its own: it grows so this card has no empty space under its text (section 3 CSS)
-            st.markdown(f'<div class="up-drop up-drop-fill">{UP_SVG["file"]}<div class="up-drop-title">Upload bank file'
+            st.markdown(f'<div class="up-drop up-drop-fill">{UP_SVG["file"]}<div class="up-drop-title">'
+                        f'{"Upload gateway exports" if bank.CODE == "CARD" else "Upload bank file"}'
                         f'</div><div class="up-drop-sub">{"Excel" if set(bank.FILE_TYPES) <= {"xls", "xlsx"} else "Bank"}'
                         f' format · {types}</div></div>', unsafe_allow_html=True)
         help_lines = [f"Upload the {' and '.join(bank.CURRENCIES) + ' ' if per_currency else ''}statements "
                       f"covering <b>{period.start:%d/%m} to {need_to:%d/%m/%Y}</b>."]
+        if bank.CODE == "CARD":                  # 30/11/2026: the gateways' exports play the part of the statement
+            help_lines = [f"Upload the CyberSource and MPGS exports (.csv, several at once) covering "
+                          f"<b>{period.start:%d/%m} to {need_to:%d/%m/%Y}</b>."]
         if monday is not None:
             closed = engine.closed_days_before(monday)
             hol = [engine.HOLIDAYS[d] for d in closed if d in engine.HOLIDAYS]
@@ -4322,7 +4471,8 @@ if state.step == 1 and not state.get("no_tx_preview") and STEP1_UPLOAD:     # �
         # 27/10/2026: the note ABOVE the button, so "Choose bank file" ends the card, level with "Add selected file"
         st.markdown(f'<div class="up-help">{"<br>".join(help_lines) if not bank_files and bank_src == "This computer" else ""}</div>',
                     unsafe_allow_html=True)
-        bank_folder_files = (folder_field(f"{bank.NAME} bank files folder ({types})", f"bank_folder_{bank.CODE}",
+        bank_folder_files = (folder_field(f"{bank.NAME} {'gateway exports' if bank.CODE == 'CARD' else 'bank files'} "
+                                          f"folder ({types})", f"bank_folder_{bank.CODE}",
                                           bank.FILE_TYPES) if bank_src == "This computer" else [])
 
     pay_folder_files, from_drive = [], None
@@ -4467,7 +4617,7 @@ if state.step == 1 and not state.get("no_tx_preview") and STEP1_UPLOAD:     # �
 # =====================================================================================================================
 elif state.step == 2:     # Check
     acc, _ = accepted_files()
-    chk = engine.check_period(period, acc, bank)
+    chk = engine.check_period(period, card_gateway_files(acc), bank)     # 30/11/2026: Cards, one gateway: its files
     with st.container(border=True):
         st.markdown(f'<div class="card-title">③ Check: {period.name}</div>', unsafe_allow_html=True)
         # one compact list (26/10/2026: no empty space between the lines). 27/10/2026: a warning about a line (same
@@ -4807,7 +4957,15 @@ elif state.step == 4:     # Report & Export
 
     # ---- ③ Custom Report: closed until asked for
     with st.container(border=True):
-        st.markdown('<div class="card-title">⚙ Custom Report</div>', unsafe_allow_html=True)
+        # 30/11/2026: when open, ✖ Close is also at the top right (the one under the sections is far down)
+        if state.get("customize"):
+            h1, h2 = st.columns([5, 1], vertical_alignment="center")
+            h1.markdown('<div class="card-title">⚙ Custom Report</div>', unsafe_allow_html=True)
+            if h2.button("✖ Close", key="cr_close_top", width="stretch", help="Close the Custom Report"):
+                state.customize = state.cr_preview = False
+                st.rerun()
+        else:
+            st.markdown('<div class="card-title">⚙ Custom Report</div>', unsafe_allow_html=True)
         if not state.get("customize"):
             st.caption("Need a different report? Select the sections, visualizations and layout you want to include.")
             if st.button("Customize Report →", key="cr_open"):
