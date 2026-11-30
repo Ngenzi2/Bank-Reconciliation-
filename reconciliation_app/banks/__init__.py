@@ -10,6 +10,7 @@ engine.py. The app checks every bank file at start-up and says exactly what is m
                  against its own totals; matching by invoice, or by Ref no when the description has none)
     bpr.py       BPR Bank Rwanda (invoice = DOC ID; currency from IremboPay; SLA in minutes; files checked against
                  their balances and against each other; found-but-doubtful credits go to review)
+    cards.py     Card payments (30/11/2026: the card gateways' exports play the part of the statement)
     bk.py        Bank of Kigali (the BK notebook's rules; 5 collection accounts, 4 currencies; card payments and bank
                  transfers counted but not reviewed; 5 extra report sheets)
 
@@ -25,13 +26,13 @@ CONTENTS
     3. Optional settings (OPTIONAL): leave them out to work like I&M
     4. Checking the bank files at start-up
 """
-from . import bk, boa, bpr, ecobank, im
+from . import bk, boa, bpr, cards, ecobank, im
 
 
 # =====================================================================================================================
 # 1. ACTIVE BANKS
 # =====================================================================================================================
-ACTIVE = [im, ecobank, boa, bpr, bk]     # the first one is the default
+ACTIVE = [im, ecobank, boa, bpr, bk, cards]     # the first one is the default; cards (30/11/2026): the card gateways
 
 
 # =====================================================================================================================
@@ -119,6 +120,7 @@ OPTIONAL = {
     "FRONT_COLUMNS": "details-sheet columns moved right after the bank columns (BK: review_status, review_comment)",
     "row_result": "function(rows): one word per credit, shown in the details sheet's 'Result' column",
     "IREMBOPAY_SHEET": "the name of a sheet with the IremboPay payment file's own rows of the period",
+    "summary_extra": "function(sheets): {title: table} written under the Summary's blocks (Cards: per gateway)",
     "counted_not_reviewed": "function(rows): why a credit is counted in Processed but never matched nor reviewed "
                             "('' = handled normally; BK: card payments, bank transfers)",
 }
