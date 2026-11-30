@@ -259,6 +259,13 @@ def received_later(items: list, decisions: dict) -> list:
             and decisions.get(i["key"], {}).get("decision") == "Received later"]
 
 
+def failed_both(items: list, decisions: dict) -> list:
+    """30/11/2026: the pending items decided "Failed on both sides" (the payment failed at the bank and in IremboPay):
+    in the Latest figures they leave processed, the money collected and pending."""
+    return [i for i in items if i["type"] == "Pending" and i.get("paid_on") is not None
+            and decisions.get(i["key"], {}).get("decision") == "Failed on both sides"]
+
+
 def with_followup(facts: list, items: list, decisions: dict) -> list:
     """24/11/2026: the dashboard's "Latest" figures: each fact as in its report, plus the pending items marked
     "Received later" since, by the day they were paid: their amount is added to the notified (received) amount and
@@ -266,16 +273,23 @@ def with_followup(facts: list, items: list, decisions: dict) -> list:
     counts of received transactions, the rates and the money collected stay the report's own. New facts: the facts
     read from the reports are never changed."""
     later = received_later(items, decisions)
-    if not later:
+    failed = failed_both(items, decisions)
+    if not later and not failed:
         return facts
     out = []
     for f in facts:
         here = [i for i in later if i["bank"] == f.bank and f.start <= i["paid_on"] <= f.end]
-        if not here:
+        gone = [i for i in failed if i["bank"] == f.bank and f.start <= i["paid_on"] <= f.end]
+        if not here and not gone:
             out.append(f)
             continue
         counts = {m: dict(v) for m, v in f.counts.items()}
         amounts = {m: dict(v) for m, v in f.amounts.items()}
+        for i in gone:                        # 30/11/2026: failed on both sides - no money arrived
+            c = i["currency"]
+            for m in ("processed", "pending"):
+                counts[m][c] = max(counts[m].get(c, 0) - 1, 0)
+                amounts[m][c] = max(amounts[m].get(c, 0.0) - i["amount"], 0.0)
         for i in here:
             c = i["currency"]
             amounts["received"][c] = amounts["received"].get(c, 0.0) + i["amount"]
@@ -392,7 +406,7 @@ def totals(facts: list, currency: str = "All") -> dict:
     {metric: n, "amounts": {currency: {metric: amount}}, "weekend": n, "weekend_known": bool, "reports": n,
      "banks": set, "currencies": [found]}"""
     t = {m: 0 for m in METRICS}
-    t.update(amounts={}, later=0, weekend=0, weekend_known=bool(facts) and all(f.weekend_known for f in facts),
+    t.update(amounts={}, by_currency={}, later=0, weekend=0, weekend_known=bool(facts) and all(f.weekend_known for f in facts),
              reports=len({id(f.record) for f in facts}), banks={f.bank for f in facts}, currencies=set())
     for f in facts:
         t["later"] += sum(n for c, n in f.counts.get("later", {}).items() if currency in ("All", c))
@@ -401,6 +415,9 @@ def totals(facts: list, currency: str = "All") -> dict:
                 t["currencies"].add(c)
                 if currency in ("All", c):
                     t[m] += n
+                    # 30/11/2026: each currency's own counts (the SUCCESS RATE card's rate per currency)
+                    t["by_currency"].setdefault(c, {}).setdefault(m, 0)
+                    t["by_currency"][c][m] += n
             for c, a in f.amounts[m].items():
                 if currency in ("All", c):
                     t["amounts"].setdefault(c, {}).setdefault(m, 0.0)
