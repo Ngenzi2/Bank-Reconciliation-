@@ -232,6 +232,29 @@ def save_report(client, root_id: str, bank, period, files: dict, mode: str = "ne
     return results
 
 
+def save_part_report(client, root_id: str, bank, period, files: dict, part: str) -> list:
+    """30/11/2026: a report of a part only (Cards: one gateway, e.g. MPGS) saved next to the bank's reports as
+    "<stem> - <part> only.<ext>". The name is not a standard report name, so the dashboard never reads it (it keeps
+    the full report), and no summary is written. A file of that name already there is replaced (Drive keeps its
+    history). Returns one SaveResult per file."""
+    stem = f"{report_stem(bank, period)} - {part} only"
+    try:
+        folder = _month_folder_id(client, root_id, bank, period, create=True)
+        there = {f.name: f for f in client.list_children(folder)}
+    except DriveError as err:
+        return [SaveResult(f"{stem}.{ext}", False, error=str(err)) for ext in files]
+    out = []
+    for ext, data in files.items():
+        name = f"{stem}.{ext}"
+        old = there.get(name)
+        try:
+            stored = client.upload(folder, name, data, MIME[ext], replace_id=old.id if old else None)
+            out.append(SaveResult(name, True, stored, replaced=old is not None))
+        except DriveError as err:
+            out.append(SaveResult(name, False, error=str(err)))
+    return out
+
+
 def write_summary(client, folder_id: str, xlsx_file: DriveFile, data: bytes, session, root_id: str = "") -> bool:
     """The dashboard's figures of an Excel report just saved, added to its bank's summary file (18/11/2026: the only
     summary; no file next to the report any more). True when Drive confirmed it; False (nothing raised) otherwise:
