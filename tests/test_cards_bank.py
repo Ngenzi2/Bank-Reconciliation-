@@ -1,0 +1,174 @@
+"""Cards as a bank on the Reconciliation page (30/11/2026): the gateway exports play the part of the statement."""
+from pathlib import Path
+
+import openpyxl
+import pandas as pd
+
+import engine
+from banks import cards as card_bank
+
+OK = "Card Payments - Authorization(Success),Card Payments - Settlement(Success)"
+FAIL = "Card Payments - Authorization(Failed),Card Payments - Settlement(Not Run)"
+REQ = {k: f"79560{k}" + "0" * 16 for k in range(1, 9)}
+
+
+def cs_export(rows, account="bokc00052"):
+    df = pd.DataFrame([{"CyberSource Merchant ID": account, "Date and Time": t, "Request ID": rid,
+                        "Merchant Reference Number": inv, "Amount": amt, "Currency": cur, "Applications": apps,
+                        "Reason Code": code, "Payment Method": "Visa", "Account Suffix": "1234"}
+                       for t, inv, rid, amt, cur, apps, code in rows])
+    return df.to_csv(index=False).encode()
+
+
+def irembopay_export(rows):
+    cols = ["invoice_number", "transaction_id", "amount", "currency", "payment_status", "description", "expiry_at",
+            "created_at", "settled_at", "paid_at", "name", "transaction_reference", "provider_reference",
+            "payment_channel", "payment_provider", "transaction_status"]
+    data = [{"invoice_number": inv, "transaction_id": "B1", "amount": amt, "currency": cur, "payment_status": st,
+             "description": "", "expiry_at": "", "created_at": paid or "2026-11-17 10:00:00", "settled_at": "",
+             "paid_at": paid, "name": "GOR", "transaction_reference": "", "provider_reference": ref,
+             "payment_channel": "ONLINE_CARD_VISA", "payment_provider": prov, "transaction_status": ts}
+            for inv, amt, cur, st, paid, ref, prov, ts in rows]
+    return pd.DataFrame(data, columns=cols).to_csv(index=False).encode()
+
+
+def run(tmp_path):
+    bank = engine.get_bank("CARD")
+    stmt = cs_export([
+        ("Nov 17 2026 10:00:00 AM SAST", "886000000001", REQ[1], "5000", "RWF", OK, "100"),       # matched
+        ("Nov 17 2026 11:00:00 AM SAST", "886000000002", REQ[2], "40.00", "USD", FAIL, "204"),     # failed try
+        ("Nov 17 2026 11:01:00 AM SAST", "886000000002", REQ[3], "40.00", "USD", OK, "100"),       # then charged
+        ("Nov 18 2026 09:00:00 AM SAST", "886000000003", REQ[4], "1000", "RWF", OK, "100"),        # not paid (NEW)
+        ("Nov 18 2026 09:00:04 AM SAST", "886000000004", REQ[5], "700", "RWF", OK, "100"),         # charged twice
+        ("Nov 18 2026 09:00:09 AM SAST", "886000000004", REQ[6], "700", "RWF", OK, "100")])
+    pay = irembopay_export([
+        ("886000000001", "5000", "RWF", "SETTLED", "2026-11-17 10:00:02", REQ[1], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886000000002", "40.00", "USD", "PAID", "2026-11-17 11:01:03", REQ[3], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886000000003", "1000", "RWF", "NEW", "", REQ[4], "ONLINE_CARD", "FAILED"),
+        ("886000000004", "700", "RWF", "PAID", "2026-11-18 09:00:10", REQ[6], "ONLINE_CARD", "SUCCESSFUL")])
+    files = [engine.read_bank_file("cs.csv", stmt, bank), engine.read_payment_file("pay.csv", pay, bank)]
+    return engine.run(tmp_path, engine.make_period("week", "2026-11-16"), files, bank=bank, report_dir=tmp_path,
+                      require_review=False)
+
+
+def test_cards_is_a_bank_of_the_app():
+    assert "CARD" in engine.BANKS and engine.bank_name("CARD") == "Cards"
+    assert engine.get_bank("CARD").FULL_NAME == "Card payments"
+
+
+def test_a_gateway_export_is_read_as_a_statement():
+    f = engine.read_bank_file("cs.csv", cs_export([("Nov 17 2026 10:00:00 AM SAST", "886000000001", REQ[1], "5000",
+                                                     "RWF", OK, "100")]), "CARD")
+    assert f.rows == 1 and f.balances["accounts"] == ["bokc00052"] and f.first == pd.Timestamp("2026-11-17")
+
+
+def test_charges_matched_with_irembopay_like_a_bank(tmp_path):
+    res = run(tmp_path)
+    assert res.bank_rows == 5 and res.not_found == 0                  # 5 charges of 4 invoices
+    sheets = res.sheets
+    assert list(sheets["Pending notification"]["invoice_number"]) == ["886000000003"]
+    assert len(sheets["Failed tries"]) == 1 and sheets["Failed tries"]["Paid later"].iloc[0] == "Yes"
+    assert sheets["Why cards are declined"]["Error"].iloc[0] == "Insufficient funds"
+    g = sheets[card_bank.PER_GATEWAY]
+    total = g[g.Gateway == "All gateways"].iloc[0]
+    assert total["Charged (processed)"] == 4 and total["Matched in IremboPay"] == 3 and total["Pending"] == 1
+    assert total["Charged more than once"] == 1
+    ws = openpyxl.load_workbook(res.report_file, read_only=True)["Summary-Weekly"]
+    assert any(c == card_bank.PER_GATEWAY for row in ws.iter_rows(values_only=True) for c in row)
+
+
+def test_the_second_charge_of_an_invoice_is_to_check(tmp_path):
+    res = run(tmp_path)
+    review = res.review if hasattr(res, "review") else None
+    assert getattr(res, "to_review", 0) >= 1
+    if review is not None and "Reason" in review:
+        assert review["Reason"].astype(str).str.contains("charged again by the gateway").any()
+
+
+def test_the_dashboard_reads_a_card_report(tmp_path):
+    res = run(tmp_path)
+    rep = engine.read_report(Path(res.report_file), engine.get_bank("CARD"))
+    assert rep is not None
+
+
+def test_the_check_step_lists_the_gateway_accounts():
+    from streamlit.testing.v1 import AppTest
+    app = Path(__file__).resolve().parents[1] / "reconciliation_app" / "app.py"
+    at = AppTest.from_file(str(app), default_timeout=120)
+    bank = engine.get_bank("CARD")
+    stmt = engine.read_bank_file("cs.csv", cs_export([
+        ("Nov 16 2026 10:00:00 AM SAST", "886000000001", REQ[1], "5000", "RWF", OK, "100"),
+        ("Nov 22 2026 10:00:00 AM SAST", "886000000005", REQ[7], "500", "RWF", OK, "100")]), bank)
+    pay = engine.read_payment_file("pay.csv", irembopay_export([
+        ("886000000001", "5000", "RWF", "SETTLED", "2026-11-16 10:00:02", REQ[1], "ONLINE_CARD", "SUCCESSFUL")]), bank)
+    at.session_state["bank_code"] = "CARD"
+    at.session_state["step"] = 2
+    at.session_state["report_label"] = "Week"
+    at.session_state["picked"] = pd.Timestamp("2026-11-17").date()
+    at.session_state["files"] = {f.digest: f for f in [stmt, pay]}
+    at.session_state["goto"] = "reconciliation"
+    at.run()
+    assert not at.exception, [x.value for x in at.exception]
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "CyberSource bokc00052: 16/11 to 22/11 covered" in text and "MPGS BOK000181: no export added" in text
+
+
+def test_one_gateway_chosen_checks_only_its_accounts_and_payments():
+    """30/11/2026: Gateway = CyberSource in step 1: step 3 lists the CyberSource accounts only, and compares only the
+    IremboPay payments made through CyberSource (an MPGS payment is not reported as missing)."""
+    from streamlit.testing.v1 import AppTest
+    app = Path(__file__).resolve().parents[1] / "reconciliation_app" / "app.py"
+    at = AppTest.from_file(str(app), default_timeout=120)
+    bank = engine.get_bank("CARD")
+    stmt = engine.read_bank_file("cs.csv", cs_export([
+        ("Nov 16 2026 10:00:00 AM SAST", "886000000001", REQ[1], "5000", "RWF", OK, "100"),
+        ("Nov 22 2026 10:00:00 AM SAST", "886000000005", REQ[7], "500", "RWF", OK, "100")]), bank)
+    pay = engine.read_payment_file("pay.csv", irembopay_export([
+        ("886000000001", "5000", "RWF", "SETTLED", "2026-11-16 10:00:02", REQ[1], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886000000009", "900", "RWF", "SETTLED", "2026-11-17 10:00:02", "SESSION0002819041292E77021557I3",
+         "ONLINE_CARD", "SUCCESSFUL")]), bank)                     # paid through MPGS: not this gateway's
+    at.session_state["bank_code"] = "CARD"
+    at.session_state["card_gateway"] = "CyberSource"
+    at.session_state["step"] = 2
+    at.session_state["report_label"] = "Week"
+    at.session_state["picked"] = pd.Timestamp("2026-11-17").date()
+    at.session_state["files"] = {f.digest: f for f in [stmt, pay]}
+    at.session_state["goto"] = "reconciliation"
+    at.run()
+    assert not at.exception, [x.value for x in at.exception]
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "CyberSource bokc00052: 16/11 to 22/11 covered" in text and "MPGS BOK000181" not in text
+    assert "not in the Cards statements" not in text
+
+
+def test_a_one_gateway_report_is_saved_under_its_own_name():
+    """30/11/2026: the MPGS-alone report is saved as "... - MPGS only": never the full report's name, so the
+    dashboard (which reads only standard report names) keeps using the full card report."""
+    from services import report_history
+
+    class F:
+        def __init__(self, i, n):
+            self.id, self.name = i, n
+
+    class Drive:
+        def __init__(self):
+            self.files = {}
+
+        def find_or_create_folder(self, parent, name):
+            return f"{parent}/{name}"
+
+        def list_children(self, folder):
+            return [F(i, n) for i, (n, _) in self.files.items()]
+
+        def upload(self, folder, name, data, mime, replace_id=None):
+            fid = replace_id or f"id{len(self.files)}"
+            self.files[fid] = (name, data)
+            return F(fid, name)
+
+    drive = Drive()
+    period = engine.make_period("week", "2026-11-25")
+    out = report_history.save_part_report(drive, "root", "CARD", period, {"xlsx": b"x", "pdf": b"p"}, "MPGS")
+    assert all(r.ok for r in out) and [r.name.endswith(" - MPGS only.xlsx") for r in out][0]
+    assert all(report_history.parse_name(r.name) is None for r in out)        # not a standard report name
+    again = report_history.save_part_report(drive, "root", "CARD", period, {"xlsx": b"y"}, "MPGS")
+    assert again[0].replaced and len(drive.files) == 2
