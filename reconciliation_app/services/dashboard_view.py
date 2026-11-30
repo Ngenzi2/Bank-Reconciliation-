@@ -301,6 +301,51 @@ font-variant-numeric:tabular-nums}}
 <style>.fp-tb th.fp-num:nth-child(3)::before{{background:{ok}}} .fp-tb th.fp-num:nth-child(4)::before{{background:{left}}}</style>"""))
 
 
+def rate_bar(rate, pending: int, target: float | None = None) -> str:
+    """30/11/2026: under the SUCCESS RATE: a bar of the rate (teal), the rest up to 100% in amber (not received), a
+    mark at the target (Settings), then the pending notifications ("12 pending": paid twice not included). The bar runs from 0% to 100%."""
+    if rate is None:
+        return ""
+    if target is None:
+        from services import dashboard
+        target = dashboard.TARGET_RECEIPT
+    lo = 0.0
+    at = lambda v: max(0.0, min(100.0, (v - lo) / (1 - lo) * 100))
+    tgt = f"{target * 100:.1f}".rstrip("0").rstrip(".") + "%"
+    return (f'<div class="dk-rb"><i style="width:{at(rate):.2f}%"></i><b style="left:{at(target):.2f}%" '
+            f'title="target {tgt}"></b></div>'
+            f'<div class="dk-rl"><span>{lo * 100:.0f}%</span><span>target {tgt} ▲</span></div>'
+            # 30/11/2026: the "N pending" line is switched off for now (to bring back: remove the # below)
+            # f'<div class="dk-rt"><b>{max(pending, 0):,}</b> pending</div>'
+            )
+
+
+def rate_target(target: float | None = None) -> str:
+    """30/11/2026: the target in a green tile, the lower half of the SUCCESS RATE card."""
+    if target is None:
+        from services import dashboard
+        target = dashboard.TARGET_RECEIPT
+    tgt = f"{target * 100:.1f}".rstrip("0").rstrip(".") + "%"
+    return f'<div class="dk-tg"><span>Target</span><b>{tgt}</b><i>notifications received</i></div>'
+
+
+def rate_rows(now: dict) -> str:
+    """30/11/2026: under the SUCCESS RATE, one row per currency (its rate and its pending notifications) - only when more
+    than 2 currencies had payments: the COLLECTED AMOUNT card then has a second row of tiles, and the two cards stay
+    the same height. With 1 or 2 currencies the card stays as it was."""
+    order = ["RWF", "USD", "EUR", "GBP"]
+    by = {c: v for c, v in (now.get("by_currency") or {}).items() if v.get("processed")}
+    if len(by) <= 2:
+        return ""
+    curs = [c for c in order if c in by] + sorted(c for c in by if c not in order)
+    pct = lambda r: f"{r * 100:.1f}".rstrip("0").rstrip(".") + "%"
+    return ('<div class="dk-fu dk-rc">' + "".join(
+        f'<div><span><b>{escape(c)}</b>{pct(by[c].get("received", 0) / by[c]["processed"])}</span>'
+        f'<span>{(now["pending_open"].get(c, 0) if "pending_open" in now else by[c].get("pending", 0)):,} pending</span>'
+        '</div>' for c in curs)
+        + "</div>")
+
+
 def kpi_cards(now: dict, before: dict | None, fu: dict | None = None, per_view: int | None = None,
               later: dict | None = None) -> str:
     """COLLECTED AMOUNT (23/11/2026: processed, the money in our bank accounts, with the notified amount under it;
@@ -314,6 +359,9 @@ def kpi_cards(now: dict, before: dict | None, fu: dict | None = None, per_view: 
     notified = money(now, "received")
     order = ["RWF", "USD", "EUR", "GBP"]
     curs = [c for c in order if c in amt] + sorted(c for c in amt if c not in order)
+    # 30/11/2026: the tiles always show RWF, USD, EUR and GBP (a currency with nothing in the period: a grey 0 tile),
+    # so the COLLECTED AMOUNT card keeps the same two rows whatever the period
+    tile_curs = order + [c for c in curs if c not in order]
     rate = lambda t: t["received"] / t["processed"] if t and t["processed"] else None
     sla = lambda t: t["sla"] / t["processed"] if t and t["processed"] else None
     pend = lambda t: t.get("pending", 0) / t["processed"] if t and t["processed"] else None
@@ -328,15 +376,15 @@ def kpi_cards(now: dict, before: dict | None, fu: dict | None = None, per_view: 
 
     def tip(c):
         n = notified.get(c, 0.0)
-        rows_ = [("Collected", f"{amt[c]:,.0f}"), ("Notified", f"{n:,.0f}")]
+        rows_ = [("Collected", f"{amt.get(c, 0.0):,.0f}"), ("Notified", f"{n:,.0f}")]
         if later is not None and later.get(c):
             rows_ += [("in the reports", f"{n - later[c]:,.0f}"), ("received later", f"+{later[c]:,.0f}")]
         return (f'<div class="dk-tip"><table><tr><td>{c}</td><td></td></tr>'
                 + "".join(f"<tr><td>{k}</td><td>{v}</td></tr>" for k, v in rows_) + "</table></div>")
     amount_big = ('<div class="dk-cur">' + "".join(
-        f'<div class="dk-ct{"" if amt[c] else " dk-c0"}"><span>{sym.get(c, "")}{c}</span>'
-        f'<b>{short(amt[c], 3) if amt[c] else "0"}</b>'
-        f'<i>Notified {short(notified.get(c, 0.0), 3) if notified.get(c) else "0"}</i>{tip(c)}</div>' for c in curs)
+        f'<div class="dk-ct{"" if amt.get(c) else " dk-c0"}"><span>{sym.get(c, "")}{c}</span>'
+        f'<b>{short(amt[c], 3) if amt.get(c) else "0"}</b>'
+        f'<i>Notified {short(notified.get(c, 0.0), 3) if notified.get(c) else "0"}</i>{tip(c)}</div>' for c in tile_curs)
                   + "</div>") if curs else "–"
 
     def rows(label, top, pairs, tail=""):
@@ -358,8 +406,13 @@ def kpi_cards(now: dict, before: dict | None, fu: dict | None = None, per_view: 
          + f'<div class="dk-bx dk-nt"><b>{now["received"] + now.get("later", 0):,}</b><span><i class="dk-dot" style="background:{ACC}">'
            '</i>Notified transactions in this period</span></div>'),
         ("COLLECTED AMOUNT", "money", amount_big, amount_sub),
-        ("SUCCESS RATE", "rate", pct(rate(now)),
-         _arrow(rate(now), rate(before), points=True, fmt=pct) if before else "Received notification ÷ processed transaction"),
+        # 30/11/2026: the upper half = the rate, what it is and the bar; the lower half = the target (green tile)
+        ("SUCCESS RATE", "rate", pct(rate(now)) + '<div class="dk-sd">'
+         + (_arrow(rate(now), rate(before), points=True, fmt=pct) if before else "Received notification ÷ processed transaction")
+         + rate_bar(rate(now), sum(now["pending_open"].values()) if "pending_open" in now else now.get("pending", 0))
+         # 30/11/2026: the rows per currency are switched off for now (to bring back: remove the # below)
+         # + rate_rows(now)
+         + "</div>", rate_target()),
         ("SLA", "sla", pct(sla(now), 1),
          rows("Violated", _arrow(sla(now), sla(before), good_up=False, points=True, fmt=lambda v: pct(v, 1))
               if before else None, [("Violated", now["sla"]), ("Processed", now["processed"])])),
@@ -876,9 +929,29 @@ font-family:"Nunito","Segoe UI",system-ui,sans-serif;font-size:12px;color:{TEAL}
 .dk-c0{{background:#EEF2F3}} .dk-c0 span,.dk-c0 b,.dk-c0 i{{color:#A7B3B6}}
 .dk-s{{font-size:11.5px;color:{MUT}}}
 .dk-fu{{border-top:1px solid #E1EEF0;margin:8px 0 6px;padding-top:6px}}
+.dk-rb{{position:relative;height:9px;border-radius:6px;background:{AMBER_L};margin-top:12px;overflow:visible}}
+.dk-rb i{{display:block;height:100%;border-radius:6px 0 0 6px;background:{ACC}}}
+.dk-rb b{{position:absolute;top:-4px;width:2px;height:17px;background:{TEAL};transform:translateX(-1px)}}
+.dk-rl{{display:flex;justify-content:space-between;font-size:11px;color:{MUT};margin-top:4px}}
+.dk-rt{{margin-top:8px}} .dk-rt b{{color:{TEAL}}}
+.dk-tg{{border-radius:8px;padding:8px 11px;background:#DFF3E6;display:flex;flex-direction:column;justify-content:center}}
+.dk-tg span{{font-size:11px;font-weight:800;letter-spacing:.06em;color:#2E7D4F;text-transform:uppercase}}
+.dk-tg b{{font-size:24px;font-weight:800;color:#2E7D4F;line-height:1.15}} .dk-tg i{{font-style:normal;font-size:11.5px;color:#2E7D4F}}
+.dk-rc span:first-child b{{color:{MUT};font-weight:800;margin-right:10px}} .dk-rc span:last-child{{color:{MUT}}}
 .dk-fu div{{display:flex;justify-content:space-between;gap:8px;line-height:1.7}} .dk-fu b{{color:{TEAL};font-weight:700}}
-.dk-c:has(.dk-pt){{display:flex;flex-direction:column}}
-.dk-c:has(.dk-pt)>.dk-v{{margin-top:auto}} .dk-c:has(.dk-pt)>.dk-s{{margin-bottom:auto}}
+/* 30/11/2026: TOTAL TRANSACTIONS, COLLECTED AMOUNT and SUCCESS RATE: the title, then two equal halves (10px apart) and a
+   footer line - so the line between the two halves is at the same height in the three cards */
+.dk-c:has(.dk-pt),.dk-c:has(.dk-cur),.dk-c:has(.dk-tg){{display:grid;grid-template-rows:auto 1fr 1fr 18px;row-gap:10px}}
+.dk-c:has(.dk-pt)>.dk-v,.dk-c:has(.dk-cur)>.dk-v,.dk-c:has(.dk-tg)>.dk-v{{margin:0}}
+.dk-c:has(.dk-pt)>.dk-v{{grid-row:2;display:flex}} .dk-c:has(.dk-pt)>.dk-v .dk-bx{{flex:1}}
+.dk-c:has(.dk-pt)>.dk-s{{grid-row:3;display:flex;flex-direction:column}} .dk-c:has(.dk-pt) .dk-nt{{flex:1;margin-top:0}}
+.dk-c:has(.dk-pt) .dk-bx{{display:flex;flex-direction:column;justify-content:center}}
+.dk-c:has(.dk-cur)>.dk-v{{grid-row:2 / span 2;display:flex;flex-direction:column}}
+.dk-c:has(.dk-cur) .dk-cur{{flex:1;margin:0;grid-template-rows:1fr 1fr;row-gap:10px}}
+.dk-c:has(.dk-cur) .dk-cur:not(:has(.dk-ct:nth-child(3))){{flex:0 0 auto;grid-template-rows:auto}}
+.dk-c:has(.dk-cur)>.dk-s{{grid-row:4;align-self:end;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.dk-c:has(.dk-tg)>.dk-v{{grid-row:2}} .dk-c:has(.dk-tg)>.dk-s{{grid-row:3;display:flex}} .dk-c:has(.dk-tg) .dk-tg{{flex:1}}
+.dk-sd{{font-size:11.5px;font-weight:400;color:{MUT};line-height:1.4;margin-top:5px}}
 .dk-dot{{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}}
 .dk-bx{{border-radius:8px;padding:8px 11px}}
 .dk-bx b{{display:block;font-weight:800;line-height:1.15;margin-bottom:3px}}
