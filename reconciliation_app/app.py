@@ -4569,7 +4569,11 @@ if state.step == 1 and not state.get("no_tx_preview") and STEP1_UPLOAD:     # �
             ordered = sorted(acc, key=lambda x: (x.kind, x.currency, x.first))
             table = pd.DataFrame({
                 "File": [f.name for f in ordered],
-                "Type": ["Bank" if f.kind == "bank" else "Payments" for f in ordered],
+                # 30/11/2026: a card gateway export says which gateway and account (e.g. "MPGS BOK000181")
+                "Type": [("Bank" if f.kind == "bank" else "Payments") if not (f.kind == "bank" and f.bank == "CARD")
+                         else " · ".join(sorted({f"{engine.get_bank('CARD').ACCOUNTS.get(a, 'Gateway')} {a}"
+                                                 for a in (f.balances or {}).get("accounts", [])})) or "Card gateway"
+                         for f in ordered],
                 "Currency": [f.currency or "–" for f in ordered],
                 "From": [f.first.date() for f in ordered],
                 "To": [f.last.date() for f in ordered],
