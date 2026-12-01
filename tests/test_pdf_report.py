@@ -61,8 +61,9 @@ def pages(text):
 def test_header_shows_bank_title_period_and_reconciliation_day(pdf_text):
     text = pdf_text(report())
     drawn = re.findall(r"\(((?:[^()\\]|\\.)*)\) Tj", text)               # the strings drawn on the pages
-    assert "M BANK" in drawn                                         # reportlab draws "I&" and "M BANK" as two runs
-    for s in ("Reconciliation Report", "Sunday 11/10/2026", "Monthly report \\267 August 2026"):
+    line = " ".join(drawn)                                          # reportlab may draw "I&" and "M BANK" apart
+    assert "M BANK \\267 MONTHLY RECONCILIATION REPORT" in line
+    for s in ("August 2026", "Reconciled on Sunday 11/10/2026"):
         assert s in drawn, s
     assert "01/08/2026 \\226 31/08/2026" in drawn                     # reporting period (en dash)
 
@@ -152,7 +153,7 @@ def test_title_and_header_rows_repeat_on_a_new_page():
 # ---- key figures --------------------------------------------------------------------------------------------------
 def test_receipt_rate_and_sla_are_separate_figures():
     values = {label: (value, sub, alert) for label, value, sub, alert in P.kpi_values(block())}
-    assert values["NOTIFICATION RECEIPT RATE"][0] == "100.00%"        # received / processed, as saved
+    assert values["SUCCESS RATE"][0] == "100.00%"        # received / processed, as saved
     assert values["SLA VIOLATIONS"][0] == "19"
     assert values["SLA VIOLATIONS"][1].startswith("0.35% of processed")
     assert values["SLA VIOLATIONS"][2] is True                         # highlighted
@@ -231,7 +232,7 @@ def test_after_the_report_reviewed_rows_are_not_counted_again(pdf_text):
     """The rows reviewed in Exception Resolution are in the table their decision chose: the report PDF has no
     'not found' figure and never says 'exception'."""
     labels = [label for label, _, _, _ in P.kpi_values(block())]
-    assert labels == ["PAYMENTS PROCESSED", "NOTIFICATION RECEIPT RATE", "SLA VIOLATIONS", "PENDING NOTIFICATIONS",
+    assert labels == ["PAYMENTS PROCESSED", "SUCCESS RATE", "SLA VIOLATIONS", "PENDING NOTIFICATIONS",
                       "DUPLICATE PAYMENTS"]
     text = pdf_text(report(weeks=2)).lower()
     assert "exception" not in text and "not found" not in text
