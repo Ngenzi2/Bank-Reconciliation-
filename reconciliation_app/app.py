@@ -731,6 +731,24 @@ st.markdown(f"""
   [class*="st-key-dash_pdf_"] button, .st-key-dash_xlsx_notif button {{min-height: 2rem; border-radius: 9px;}}
   [class*="st-key-dash_pdf_"] button p, .st-key-dash_xlsx_notif button p {{font-size: .85rem;}}
   .dash-sub {{font-size: .95rem; color: var(--rc-muted); padding-top: .55rem;}} .dash-sub b {{color: #123239;}}
+  .dash-sub2 {{display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;}}
+  .bank-chip {{white-space: nowrap;}}
+  .bank-stack {{display: inline-flex; align-items: center;}}
+  .bank-stack .bank-logo {{width: 28px; height: 28px; margin: 0 0 0 -8px; border: 2px solid #fff; vertical-align: middle;}}
+  .bank-stack .bank-logo:first-child {{margin-left: 0;}}
+  .bank-names {{margin-left: 12px;}}
+  .bank-stack-dash {{padding: 3px 0 3px 3px;}} .bank-stack-dash .bank-logo {{width: 26px; height: 26px; border-width: 1px;}}
+  .bank-stack.bank-stack-dash .bank-logo.on {{transform: none; box-shadow: 0 0 0 2px #2B8A99;}}
+  .bank-lbl {{display: flex; align-items: center; gap: 12px; font-size: 14px; color: #31333F; margin-bottom: -6px;}}
+  .bank-stack-lg .bank-logo {{width: 26px; height: 26px; margin-left: -7px; box-shadow: 0 0 0 1px #DCE6E4;}}
+  .bank-stack-lg .bank-logo:first-child {{margin-left: 0;}}
+  .bank-stack-lg .bank-logo[data-i] {{cursor: pointer;}} .bank-stack-lg .bank-logo[data-i]:hover {{opacity: 1; filter: none;}}
+  .bank-stack-lg:has(.on) .bank-logo {{opacity: .7; filter: grayscale(.2); transition: all .15s;}}
+  .bank-stack-lg .bank-logo.on {{opacity: 1; filter: none; transform: scale(1.25); position: relative; z-index: 2;
+      box-shadow: 0 0 0 2px #2B8A99;}}
+  .bank-logo {{width: 22px; height: 22px; border-radius: 50%; object-fit: cover; border: 1px solid #E1EAE8;
+               background: #fff; vertical-align: -6px; margin-right: 6px;}}
+  .bank-plus {{color: var(--rc-muted); margin: 0 6px;}}
   .dash-miss {{font-size: .82rem; color: #8A5B00; margin-top: .3rem;}}
   .dk-red {{color: #C2413D;}}
   [class*="st-key-dcard_"] [data-testid="stElementToolbar"] {{display: none;}}   /* our Table / ⬇ PDF instead */
@@ -1457,6 +1475,75 @@ def slack_send_card(text: str, report_name: str, link, note: str = "", key: str 
             st.error(str(err), icon="⚠️")
 
 
+# 01/12/2026: the banks' logos (assets/), shown before their names on the Dashboard ("Ecobank + BK + Cards")
+BANK_LOGOS = {"BK": "Bk.png", "ECO": "Ecobank.jpeg", "BPR": "bpr.jpeg", "BOA": "BOF.png", "IM": "I&M.jpeg",
+              "CARD": "Card.jpg"}
+
+
+@st.cache_resource(show_spinner=False)
+def bank_logo_uri(code: str) -> str:
+    """The bank's logo as a small round-ready picture (64 px, embedded in the page); "" when there is none."""
+    name = BANK_LOGOS.get(code)
+    path = APP_DIR / "assets" / name if name else None
+    if not path or not path.exists():
+        return ""
+    try:
+        from PIL import Image
+        img = Image.open(path).convert("RGB")
+        side = min(img.size)                               # the middle square, then 64 x 64
+        left, top = (img.width - side) // 2, (img.height - side) // 2
+        img = img.crop((left, top, left + side, top + side)).resize((64, 64), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:                                      # a picture that cannot be read: the name alone
+        return ""
+
+
+def bank_chip(code: str, name: str) -> str:
+    """'<logo> Name' for the Dashboard's summary line (the name alone when the bank has no logo)."""
+    uri = bank_logo_uri(code)
+    logo = f'<img class="bank-logo" alt="" src="{uri}">' if uri else ""
+    return f'<span class="bank-chip">{logo}{_esc(name)}</span>'
+
+
+def dash_slack_card(make_payload, report_name: str, key: str = "dash_slack"):
+    """01/12/2026: the Dashboard's "Share on Slack" (in the ⚙ menu): the message with Slack's own tables (lines, like
+    the report message; fewer tables, then text tables, when Slack refuses them). While it is sent, a small spinner
+    shows in the menu itself - the page stays as it is (the full-page loader sat on the other side of the screen)."""
+    url = slack.load_webhook()
+    if not url:
+        st.info("No Slack webhook is set yet. Add it in the side panel: **Slack** (under Settings).",
+                icon=":material/settings:")
+        return
+    st.caption(f"posts to {slack.masked(url)}")
+    payload = make_payload(2)
+    with st.expander("👁 See message"):
+        st.code(slack_message.preview_text(payload), language=None, wrap_lines=True)
+    sent = state.get(f"{key}_sent")
+    if sent and sent[0] == report_name:
+        st.success(f"Sent to Slack at {sent[1]:%H:%M}", icon="✅")
+    already = bool(sent) and sent[0] == report_name
+    if st.button("💬 Send again to Slack" if already else "💬 Send to Slack", type="primary", key=f"{key}_send",
+                 help="Posts the message above to the Slack channel"):
+        error = None
+        with st.spinner("Sending to Slack…"):
+            for tables in (2, 1, 0):                    # Slack's tables; else fewer of them; else text tables
+                try:
+                    slack.send_payload(make_payload(tables), url)
+                    error = None
+                    break
+                except slack.SlackError as err:
+                    error = str(err)
+                    if "invalid_blocks" not in error and "400" not in error:
+                        break                           # not a format problem: a text table would fail too
+        if error:
+            st.error(error, icon="⚠️")
+        else:
+            state[f"{key}_sent"] = (report_name, pd.Timestamp.now())
+            st.success(f"Sent to Slack at {state[f'{key}_sent'][1]:%H:%M}", icon="✅")
+
+
 def save_to_drive_card(mem, skey="drive_save"):
     """Save the report on Google Drive: the standard Excel + PDF (step 6), or the Excel alone of a No-Transaction
     Report (skey "no_tx_drive"). state[skey] remembers where it stands:
@@ -2083,6 +2170,27 @@ st.html("""<script>
 })();
 </script>""", unsafe_allow_javascript=True)
 
+# 01/12/2026: a click on a bank's logo (next to "Bank" in step 1, on the Dashboard) clicks that bank's button
+st.html("""<script>
+(function () {
+  // the newest handler replaces the one loaded before (a page that stays open keeps the old one otherwise)
+  if (window.__bankLogoFn) document.removeEventListener('click', window.__bankLogoFn, true);
+  window.__bankLogoFn = e => {
+    const img = e.target.closest && e.target.closest('.bank-stack-lg .bank-logo[data-i]');
+    if (!img) return;
+    const key = img.dataset.k || 'bank_code';
+    const btns = document.querySelectorAll('.st-key-' + key + ' [data-testid="stButtonGroup"] button');
+    const b = btns[Number(img.dataset.i)];
+    if (!b) return;
+    // step 1 (one bank): the chosen bank's logo does nothing (a click would untick it); the Dashboard: tick / untick
+    if (key === 'bank_code' && (img.classList.contains('on') || b.getAttribute('aria-checked') === 'true')) return;
+    e.preventDefault();
+    b.click();
+  };
+  document.addEventListener('click', window.__bankLogoFn, true);
+})();
+</script>""", unsafe_allow_javascript=True)
+
 with st.sidebar:
   if PAGE == "reconciliation":
     # ---- 6b. exception decisions (the review store): pick a period, then delete ----
@@ -2668,8 +2776,17 @@ def dashboard_page():
     # under the bar: what the view shows, and what it is missing
     version = (f"Latest · follow-up to {pd.Timestamp(pub['at']):%d/%m/%Y}" if latest and pub.get("at")
                else "Latest · the dashboard was never updated from the follow-up" if latest else "As reported")
-    st.markdown(f'<div class="dash-sub">Reconciliation results · <b>{_esc(scope_name)}</b> · {_esc(span)}'
-                + (f" vs {_esc(span_before)}" if span_before else "") + f" · {_esc(version)}</div>"
+    # 01/12/2026: every bank's logo side by side, overlapping, like next to "Bank" in step 1: the ticked banks in
+    # front (when not all are ticked), the others lightly faded; a click on a logo ticks / unticks that bank
+    # (data-k / data-i: the button it clicks - "All" is the first button, so a bank is its place + 1)
+    stack = "".join(f'<img class="bank-logo{" on" if pick != "All" and c in banks else ""}" alt="" data-k="dash_banks" '
+                    f'data-i="{i + 1}" src="{bank_logo_uri(c)}" title="{_esc(engine.BANKS[c].FULL_NAME)}">'
+                    for i, c in enumerate(all_codes) if bank_logo_uri(c))
+    # 01/12/2026: the logos only (no names; each logo says its bank's name on hover)
+    scope_html = f'<span class="bank-stack bank-stack-lg bank-stack-dash">{stack}</span>' if stack else _esc(scope_name)
+    # 01/12/2026: the banks on the left, the period and the figures shown on the right
+    st.markdown(f'<div class="dash-sub dash-sub2"><b>{scope_html}</b><span>{_esc(span)}'
+                + (f" vs {_esc(span_before)}" if span_before else "") + f" · {_esc(version)}</span></div>"
                 + (f'<div class="dash-miss">Not saved yet for {_esc(span)}: {_esc(", ".join(missing))}: '
                    "the figures do not include them.</div>" if missing else "")
                 + (f'<div class="dash-miss">Partial: ' + _esc("; ".join(
@@ -2694,8 +2811,10 @@ def dashboard_page():
     now = {**now, "pending_open": {}}
     for i in open_inv:
         now["pending_open"][i["currency"]] = now["pending_open"].get(i["currency"], 0) + 1
-    kpis = dashboard_view.kpi_cards(now, before, fu, later=later)          # the page's PDF: every card
-    st.html(dashboard_view.kpi_cards(now, before, fu, per_view=3, later=later))   # 12/11/2026: 3 cards, ‹ › for the others
+    kpis = dashboard_view.kpi_cards(now, before, fu, later=later, span=span,       # the page's PDF: every card
+                                    span_before=span_before)
+    st.html(dashboard_view.kpi_cards(now, before, fu, per_view=3, later=later,    # 12/11/2026: 3 cards, ‹ › for
+                                     span=span, span_before=span_before))         # the others
 
     child = dashboard.children(facts, kind, first, last, cur, banks)
     labels = [c["label"] for c in child]
@@ -3052,11 +3171,10 @@ def dashboard_page():
             st.download_button("⬇ Excel of this view", data=buf.getvalue(), mime=XLSX_MIME, width="stretch",
                                file_name=f"Reports_dashboard_{re.sub(r'[^0-9A-Za-z]+', '_', span)}.xlsx", key="dash_xlsx")
     with share_pop:
-        text = "\n".join([f"Hello Team, here is the reconciliation dashboard for {span}"
-                          + (f" (vs {span_before})" if span_before else "") + f" · {scope_name}", ""]
-                         + [f"• {a.title()}: {b} ({c})" for a, b, c, _ in tiles] + ["", "• Needs attention:"]
-                         + ([f"   • {i['title']} — {i['detail']}" for i in items[:5]] or ["   • Nothing: all on target"]))
-        slack_send_card(text, f"dashboard {span} {scope_name}", None, key="dash_slack", drive_hint=False)
+        # 01/12/2026: a summary for the managerial team (status, collected / not notified, banks below target)
+        dash_slack_card(lambda tables: dashboard.slack_summary_payload(span, scope_name, now, now_by, before,
+                                                                       span_before, tables=tables, facts=sel),
+                        f"dashboard {span} {scope_name}")
 
 
 # =====================================================================================================================
@@ -4293,8 +4411,16 @@ elif state.step == 1:
     with st.container(border=True):
         st.markdown('<div class="card-title">① Choose the period</div>', unsafe_allow_html=True)
         if MANY_BANKS:
+            # 01/12/2026: the banks' logos side by side (overlapping) next to the word "Bank", above the buttons
+            # the chosen bank's logo in front, in full colour; the others faded
+            # 01/12/2026: a click on a logo chooses that bank (it clicks the bank's button: data-i = its place)
+            logos = "".join(f'<img class="bank-logo{" on" if c == state.get("bank_code") else ""}" alt="" data-i="{i}" '
+                            f'src="{bank_logo_uri(c)}" title="{_esc(engine.bank_name(c))}">'
+                            for i, c in enumerate(engine.BANKS) if bank_logo_uri(c))
+            st.html(f'<div class="bank-lbl">Bank<span class="bank-stack bank-stack-lg" '
+                    f'title="{_esc(", ".join(engine.bank_name(c) for c in engine.BANKS))}">{logos}</span></div>')
             st.segmented_control("Bank", list(engine.BANKS), key="bank_code", selection_mode="single",
-                                 format_func=engine.bank_name)
+                                 format_func=engine.bank_name, label_visibility="collapsed")
             if bank.CODE == "CARD":           # 30/11/2026: all the card gateways, or one of them alone
                 if state.get("card_gateway") not in ["All"] + bank.GATEWAYS:
                     state.card_gateway = "All"
@@ -4571,7 +4697,7 @@ if state.step == 1 and not state.get("no_tx_preview") and STEP1_UPLOAD:     # �
                 "File": [f.name for f in ordered],
                 # 30/11/2026: a card gateway export says which gateway and account (e.g. "MPGS BOK000181")
                 "Type": [("Bank" if f.kind == "bank" else "Payments") if not (f.kind == "bank" and f.bank == "CARD")
-                         else " · ".join(sorted({f"{engine.get_bank('CARD').ACCOUNTS.get(a, 'Gateway')} {a}"
+                         else " · ".join(sorted({f"{engine.get_bank('CARD').gateway_of(a)} {a}"
                                                  for a in (f.balances or {}).get("accounts", [])})) or "Card gateway"
                          for f in ordered],
                 "Currency": [f.currency or "–" for f in ordered],
