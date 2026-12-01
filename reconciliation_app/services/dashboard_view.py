@@ -10,6 +10,7 @@ results that are good, red / amber for problems only.
 """
 from __future__ import annotations
 
+import re
 import base64
 import hashlib
 import math
@@ -346,8 +347,73 @@ def rate_rows(now: dict) -> str:
         + "</div>")
 
 
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December"]
+
+
+def period_names(span: str, span_before: str) -> tuple:
+    """01/12/2026: the names over the two numbers of a comparison (big, small), for every kind of period:
+    month 'October' / 'OCT' · week 'Week 2 · Oct' / 'W2 OCT' · day '05/10' · quarter 'Q4 2026' / 'Q4' ·
+    year '2026' · several months 'Jul–Sep 2026' / 'JUL–SEP'. When the two short names are the same (October 2025 vs
+    October 2026, Q4 vs Q4), the year is added."""
+    def one(x):
+        x = (x or "").strip()
+        m = re.match(r"^(" + "|".join(MONTHS) + r") (\d{4})$", x)                     # October 2026
+        if m:
+            return m.group(1), m.group(1)[:3].upper(), m.group(2)
+        m = re.match(r"^Week (\d+) · (\w+) (\d{4})", x)                              # Week 2 · October 2026 (05/10)
+        if m:
+            return f"Week {m.group(1)} · {m.group(2)[:3]}", f"W{m.group(1)} {m.group(2)[:3].upper()}", m.group(3)
+        m = re.match(r"^\w+day (\d{2}/\d{2})/(\d{4})$", x)                           # Monday 05/10/2026
+        if m:
+            return m.group(1), m.group(1), m.group(2)
+        m = re.match(r"^(Q\d) (\d{4})$", x)                                           # Q4 2026
+        if m:
+            return f"{m.group(1)} {m.group(2)}", m.group(1), m.group(2)
+        m = re.match(r"^(\w{3}) (\d{4}) – (\w{3}) (\d{4})$", x)                       # Jul 2026 – Sep 2026
+        if m:
+            return f"{m.group(1)}–{m.group(3)} {m.group(4)}", f"{m.group(1)}–{m.group(3)}".upper(), m.group(4)
+        if re.match(r"^\d{4}$", x):                                                     # 2026
+            return x, x, x
+        return (x or "Before"), (x or "Before").upper()[:10], ""
+    (a, sa, ya), (b, sb, yb) = one(span), one(span_before)
+    if sa == sb and ya != yb:                          # the same name in two years: say the year
+        sa, sb = f"{sa} {ya[-2:]}".strip(), f"{sb} {yb[-2:]}".strip()
+        if a == b:
+            a, b = f"{a} {ya}", f"{b} {yb}"
+    return a, b, sa, sb
+
+
+def _chip(now, before, good_up=True, points=False) -> str:
+    """01/12/2026: the change between the two periods in a small coloured label: '↘ 15.3%', '↗ 0.37 pts',
+    '= no change', 'new' (nothing before), or an empty label (nothing in either period) that keeps the place."""
+    if not now and not before:
+        return '<u class="dk-ch dk-chn" style="visibility:hidden">–</u>'
+    if points:
+        if now is None or before is None:
+            return '<u class="dk-ch dk-chn">–</u>'
+        diff = (now - before) * 100
+        if abs(diff) < 0.005:
+            return '<u class="dk-ch dk-chn">= no change</u>'
+        txt, up = f"{abs(diff):.2f} pts", diff > 0
+    else:
+        if not before:
+            return '<u class="dk-ch dk-chn">new</u>'
+        x = (now - before) / before * 100
+        if abs(x) < 0.05:
+            return '<u class="dk-ch dk-chn">= no change</u>'
+        txt, up = f"{abs(x):.1f}%", x > 0
+    return f'<u class="dk-ch {"dk-chg" if up == good_up else "dk-chr"}">{"↗" if up else "↘"} {txt}</u>'
+
+
+def _tri(title: str, a: str, b: str, chip: str, la: str, lb: str, cls: str = "") -> str:
+    """01/12/2026: a title, then this period's number, the change, and the earlier period's number (both large)."""
+    return (f'<div class="dk-w">{title}</div><div class="dk-tri"><div><em>{la}</em><b class="{cls}">{a}</b></div>'
+            f'<div class="dk-mid">{chip}</div><div><em>{lb}</em><b class="dk-pv">{b}</b></div></div>')
+
+
 def kpi_cards(now: dict, before: dict | None, fu: dict | None = None, per_view: int | None = None,
-              later: dict | None = None) -> str:
+              later: dict | None = None, span: str = "", span_before: str = "") -> str:
     """COLLECTED AMOUNT (23/11/2026: processed, the money in our bank accounts, with the notified amount under it;
     each currency on its own, never added) · RATE (received notification ÷ processed transaction) · TRANSACTIONS
     (processed) · SLA (% violated). With a comparison: the change; else what it is.
@@ -422,6 +488,29 @@ def kpi_cards(now: dict, before: dict | None, fu: dict | None = None, per_view: 
               [("Not notified", now.get("pending", 0)), ("Processed", now["processed"])],
               " · ".join(f"{c} {v:,.0f}" for c, v in pend_money.items()) + " not notified" if pend_money else "")),
     ]
+    if before:
+        # 01/12/2026 (month to month): each figure of the two periods side by side, both large, the change between
+        # them; the currency tiles show the two amounts only (no "Notified" line)
+        la, lb, sa, sb = period_names(span, span_before)
+        got = lambda t: t["received"] + t.get("later", 0)
+        tx = (f'<div class="dk-bx dk-pt dk-cmp">' + _tri("Processed", f'{now["processed"]:,}', f'{before["processed"]:,}',
+                                                          _chip(now["processed"], before["processed"]), la, lb) + "</div>",
+              f'<div class="dk-bx dk-nt dk-cmp">' + _tri("Notified to Irembo", f"{got(now):,}", f"{got(before):,}",
+                                                          _chip(got(now), got(before)), la, lb, "dk-ac") + "</div>")
+        # two amounts in one tile: billions with 3 decimals (1.437B), thousands and millions with 1 (912.1K)
+        tile_amt = lambda v: "0" if not v else short(v, 3 if abs(v) >= 1e9 else 1)
+        tiles = ('<div class="dk-cur dk-cmp">' + "".join(
+            f'<div class="dk-ct{"" if amt.get(c) or amt_b.get(c) else " dk-c0"}"><span>{sym.get(c, "")}{c}</span>'
+            f'<div class="dk-tp"><div><em>{sa}</em><b>{tile_amt(amt.get(c))}</b></div>'
+            f'<div><em>{sb}</em><b class="dk-pv">{tile_amt(amt_b.get(c))}</b></div></div>'
+            f'{_chip(amt.get(c, 0.0), amt_b.get(c, 0.0))}{tip(c)}</div>' for c in tile_curs) + "</div>")
+        rate_now = rate(now)
+        cards[0] = ("TOTAL TRANSACTIONS", "tx", tx[0], tx[1])
+        cards[1] = ("COLLECTED AMOUNT", "money", tiles, "Collected: the money in our bank accounts")
+        cards[2] = ("SUCCESS RATE", "rate", '<div class="dk-cmpr">' + _tri("Notified", pct(rate_now), pct(rate(before)),
+                                                                            _chip(rate_now, rate(before), points=True), la, lb)
+                    + rate_bar(rate_now, 0) + "</div>", rate_target())
+
     # the follow-up after the report (services/followup.py): the report's figures are never changed, the follow-up
     # is shown next to them
     if fu is not None:
@@ -952,6 +1041,22 @@ font-family:"Nunito","Segoe UI",system-ui,sans-serif;font-size:12px;color:{TEAL}
 .dk-c:has(.dk-cur)>.dk-s{{grid-row:4;align-self:end;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .dk-c:has(.dk-tg)>.dk-v{{grid-row:2}} .dk-c:has(.dk-tg)>.dk-s{{grid-row:3;display:flex}} .dk-c:has(.dk-tg) .dk-tg{{flex:1}}
 .dk-sd{{font-size:11.5px;font-weight:400;color:{MUT};line-height:1.4;margin-top:5px}}
+/* 01/12/2026: month to month - the two periods side by side, both large, the change between them */
+.dk-cmp.dk-bx{{background:none;padding:0}} .dk-nt.dk-cmp{{border-top:1px solid #E1EEF0;padding-top:10px}}
+.dk-w{{font-size:13px;font-weight:800;color:{TEAL};margin-bottom:2px}}
+.dk-tri{{display:grid;grid-template-columns:auto auto auto;justify-content:space-between;align-items:end;gap:8px}}
+.dk-tri em,.dk-tp em{{display:block;font-style:normal;font-size:10.5px;font-weight:800;letter-spacing:.07em;color:{MUT};text-transform:uppercase}}
+.dk-tri b{{display:block;font-size:26px;font-weight:800;color:{TEAL};line-height:1.15;white-space:nowrap}}
+.dk-tri b.dk-ac{{color:{ACC}}} .dk-tri b.dk-pv,.dk-tp b.dk-pv{{color:#7E8E92}} .dk-mid{{padding-bottom:6px}}
+.dk-ch{{display:inline-block;text-decoration:none;font-size:11.5px;font-weight:800;padding:2px 8px;border-radius:10px;white-space:nowrap}}
+.dk-chr{{background:#FBE4E1;color:{BAD}}} .dk-chg{{background:#E3F3DA;color:#2E7D4F}} .dk-chn{{background:#EEF2F2;color:{MUT}}}
+.dk-cmp .dk-ct{{display:flex;flex-direction:column;justify-content:flex-start}}
+.dk-tp{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 6px}} .dk-tp em{{color:#A9C2C6}}
+.dk-tp b{{font-size:19px!important}} .dk-tp b.dk-pv{{color:#B9CBCE!important}}
+.dk-cmp .dk-ct .dk-ch{{align-self:flex-start}} .dk-cmp .dk-ct .dk-chr{{background:#4A2B2B;color:#FFB4A8}}
+.dk-cmp .dk-ct .dk-chg{{background:#24452F;color:#A3DE83}} .dk-cmp .dk-ct .dk-chn{{background:#2A4248;color:#C9D9DC}}
+.dk-cmp .dk-c0 .dk-tp em,.dk-cmp .dk-c0 .dk-tp b{{color:#9AA6A8!important}}
+.dk-cmpr{{font-size:13px;font-weight:400}}
 .dk-dot{{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}}
 .dk-bx{{border-radius:8px;padding:8px 11px}}
 .dk-bx b{{display:block;font-weight:800;line-height:1.15;margin-bottom:3px}}
