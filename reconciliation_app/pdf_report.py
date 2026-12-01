@@ -2,7 +2,7 @@
 
 The numbers come from engine.read_report() exactly as they are saved in the Excel report; nothing is recalculated
 here, the tables are only laid out for A4 printing:
-  page 1  = header band, key figures, the main summary (5 tables + how to read them)
+  page 1  = light header, key figures, the main summary (5 tables + how to read them)
   then    = one block per week (as many as fit on a page; a block is never split over two pages)
 Every page has a footer with "Page X of Y"; pages after the first repeat a slim header.
 """
@@ -30,6 +30,8 @@ RULE, HAIRLINE = colors.HexColor("#9AA8AD"), colors.HexColor("#E1E8EA")
 TITLE_FILL, TOTAL_FILL = colors.HexColor("#E8F0F2"), colors.HexColor("#F2F6F7")
 WARN_FILL, WARN_STROKE, WARN_INK = colors.HexColor("#FFF3D6"), colors.HexColor("#D4A72C"), colors.HexColor("#7A4E00")
 BAND_SUB = colors.HexColor("#C9D9DC")
+BOX_RULE, KICKER = colors.HexColor("#C9D3D5"), colors.HexColor("#2B8A99")       # the report PDF (01/12/2026 look)
+OK_FILL, OK_INK, CARD_WARN_FILL = colors.HexColor("#E3F3DA"), colors.HexColor("#2E7D32"), colors.HexColor("#FFFBF1")
 
 PAGE_W, PAGE_H = A4
 MARGIN = 15 * mm
@@ -69,6 +71,10 @@ S = {
     "th_r": _style("th_r", fontName="Helvetica-Bold", fontSize=7.2, leading=8.6, textColor=MUTED, alignment=2),
     "note_h": _style("note_h", fontName="Helvetica-Bold", fontSize=8.2, leading=10.5, textColor=TEAL),
     "note": _style("note", fontSize=7.3, leading=9.4, textColor=MUTED),
+    "kicker": _style("kicker", fontName="Helvetica-Bold", fontSize=7.6, leading=10, textColor=KICKER),
+    "big": _style("big", fontName="Helvetica-Bold", fontSize=19, leading=23, textColor=TEAL),
+    "hdr_r": _style("hdr_r", fontSize=8.5, leading=12, textColor=MUTED, alignment=2),
+    "box_title": _style("box_title", fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=INK),
 }
 
 
@@ -177,22 +183,25 @@ def summary_table(title: str, t: pd.DataFrame, width: float, warning: bool = Fal
     if sum(widths) > width:                                   # cannot happen when fits() was checked; shrink evenly
         widths = [w * width / sum(widths) for w in widths]
 
-    title_style = S["t_title"] if not warning else _style("t_title_w", parent=S["t_title"], textColor=WARN_INK)
-    data = [[Paragraph(escape(title), title_style)] + [""] * (len(cols) - 1),
+    title_cell = Paragraph(escape(title), S["box_title"])
+    n_total = next((int(r[cols.index("Number of Transactions")].replace(",", "")) for i, r in enumerate(rows)
+                    if i in total_rows), 0) if "Number of Transactions" in cols else 0
+    if warning and n_total:
+        title_cell = with_chip(title_cell, chip(f"{n_total:,}", ok=False, mark=False), width - 16)
+    data = [[title_cell] + [""] * (len(cols) - 1),
             [Paragraph(escape(h), S["th"] if c == "Currency" else S["th_r"]) for h, c in zip(head, cols)]]
     data += rows
     tb = LongTable(data, colWidths=widths, repeatRows=2, hAlign="LEFT")
-    ink = WARN_INK if warning else INK
     style = [
         ("SPAN", (0, 0), (-1, 0)),
-        ("BACKGROUND", (0, 0), (-1, 0), WARN_FILL if warning else TITLE_FILL),
-        ("LINEBEFORE", (0, 0), (0, 0), 3, WARN_STROKE if warning else TEAL),
-        ("BOX", (0, 0), (-1, -1), 0.5, WARN_STROKE if warning else RULE),
-        ("LINEBELOW", (0, 1), (-1, 1), 0.8, WARN_STROKE if warning else TEAL),
+        ("LINEBEFORE", (0, 0), (0, -1), 0.5, BOX_RULE), ("LINEAFTER", (-1, 0), (-1, -1), 0.5, BOX_RULE),
+        ("LINEBELOW", (0, -1), (-1, -1), 0.5, BOX_RULE),
+        ("LINEABOVE", (0, 0), (-1, 0), 3, WARN_STROKE if warning else TEAL),
+        ("LINEBELOW", (0, 1), (-1, 1), 0.6, BOX_RULE),
         ("LINEBELOW", (0, 2), (-1, -2), 0.3, HAIRLINE),
         ("FONTNAME", (0, 2), (-1, -1), "Helvetica"),
         ("FONTSIZE", (0, 2), (-1, -1), BODY),
-        ("TEXTCOLOR", (0, 2), (-1, -1), ink),
+        ("TEXTCOLOR", (0, 2), (-1, -1), INK),
         ("ALIGN", (1, 2), (-1, -1), "RIGHT"),
         ("ALIGN", (0, 2), (0, -1), "LEFT"),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -200,13 +209,24 @@ def summary_table(title: str, t: pd.DataFrame, width: float, warning: bool = Fal
         ("RIGHTPADDING", (0, 0), (-1, -1), PAD),
         ("TOPPADDING", (0, 0), (-1, -1), 3),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("TOPPADDING", (0, 0), (-1, 0), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, 0), 4),
+        ("LEFTPADDING", (0, 0), (0, -1), 8),
+        ("RIGHTPADDING", (-1, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, 0), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 2),
     ]
+    marked = [j for j, c in enumerate(cols) if c in ("Number of Transactions", "%")] if warning else \
+        [j for j, c in enumerate(cols) if c == "%"] if title == TABLE_ORDER[1] else []
+    for i, r in enumerate(rows):                              # SLA: the late rows in amber; received: % in green
+        if i in total_rows:
+            continue
+        for j in marked:
+            if warning and r[j] in ("0", "0.00%"):
+                continue
+            style += [("TEXTCOLOR", (j, i + 2), (j, i + 2), WARN_INK if warning else OK_INK),
+                      ("FONTNAME", (j, i + 2), (j, i + 2), "Helvetica-Bold")]
     for i in total_rows:
         r = i + 2
-        style += [("FONTNAME", (0, r), (-1, r), "Helvetica-Bold"), ("BACKGROUND", (0, r), (-1, r), TOTAL_FILL),
-                  ("LINEABOVE", (0, r), (-1, r), 0.8, WARN_STROKE if warning else TEAL)]
+        style += [("FONTNAME", (0, r), (-1, r), "Helvetica-Bold"), ("LINEABOVE", (0, r), (-1, r), 1, TEAL)]
     tb.setStyle(TableStyle(style))
     return tb
 
@@ -235,6 +255,45 @@ def band(bank: str, subtitle: str, meta: list, width: float = USABLE, title: str
     return t
 
 
+def chip(text: str, ok: bool = True, mark: bool = True) -> Table:
+    """Small rounded label: green ('Met'), amber with '!' ('Review'), or amber with only the text (a count)."""
+    fill, ink = (OK_FILL, OK_INK) if ok else (WARN_FILL, WARN_INK)
+    lead = "! " if mark and not ok else ""
+    p = Paragraph(lead + escape(text), _style("chip", fontName="Helvetica-Bold", fontSize=6.6, leading=8,
+                                                   textColor=ink, alignment=1))
+    w = stringWidth(lead + text, "Helvetica-Bold", 6.6) + 12
+    t = Table([[p]], colWidths=[w], hAlign="RIGHT")
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), fill), ("ROUNDEDCORNERS", [4, 4, 4, 4]),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                           ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    t.chip_width = w
+    return t
+
+
+def with_chip(left, badge, width: float) -> Table:
+    """A title on the left and a chip on the right, in one line of `width`."""
+    t = Table([[left, badge]], colWidths=[width - badge.chip_width, badge.chip_width])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    return t
+
+
+def report_header(bank: str, kind: str, period_name: str, dates: str, reconciled: str,
+                  width: float = USABLE) -> Table:
+    """The report's light header: bank and report type, the period in large type; dates on the right; a thick
+    line under it."""
+    kind_txt = f"{kind}ly reconciliation report".replace("Dayly", "Daily") if kind else "Reconciliation report"
+    left = [Paragraph(escape(f"{bank} · {kind_txt}".upper()), S["kicker"]), Paragraph(escape(period_name), S["big"])]
+    right = [Paragraph(escape(dates or period_name), S["hdr_r"]), Paragraph(escape(f"Reconciled on {reconciled}"),
+                                                                            S["hdr_r"])]
+    t = Table([[left, right]], colWidths=[width * 0.62, width * 0.38])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "BOTTOM"), ("LINEBELOW", (0, 0), (-1, 0), 2.2, TEAL),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                           ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
+    return t
+
+
 def header_band(rep: dict, kind: str, period_name: str, dates: str, reconciled: str) -> Table:
     """The standard report's band: bank, title, period; period dates and reconciliation day on the right."""
     sub = " · ".join(x for x in (kind and f"{kind}ly report".replace("Dayly", "Daily"), period_name) if x)
@@ -251,18 +310,29 @@ def kpi_values(tables: dict) -> list:
     sla, sla_pct = _total(tables["SLA Violated"])
     pending, pending_pct = _total(tables["Pending notifications"])
     dup, dup_pct = _total(tables["Duplicate Payment"])
-    per_currency = " · ".join(f"{c} {n:,}" for c, n in _currency_rows(proc)) or "No currency rows"
+    amounts = dict(zip(proc["Currency"], proc["Total Amount"])) if "Total Amount" in proc else {}
+    per_currency = "\n".join(f"{c} {fmt_amount(amounts.get(c))} · {n:,} payment{'' if n == 1 else 's'}"
+                             for c, n in _currency_rows(proc)) or "No currency rows"
 
     def pct(p):
         return fmt_pct(p) if p is not None else "—"
 
     return [
         ("PAYMENTS PROCESSED", fmt_count(processed), per_currency, False),
-        ("NOTIFICATION RECEIPT RATE", pct(rate), f"{received:,} of {processed:,} notifications received", False),
+        ("SUCCESS RATE", pct(rate), f"{received:,} of {processed:,} notifications received", False),
         ("SLA VIOLATIONS", fmt_count(sla), f"{pct(sla_pct)} of processed payments", sla > 0),
         ("PENDING NOTIFICATIONS", fmt_count(pending), f"{pct(pending_pct)} of processed", False),
         ("DUPLICATE PAYMENTS", fmt_count(dup), f"{pct(dup_pct)} of processed · other channel", False),
     ]
+
+
+def _receipt_target() -> float:
+    """The success-rate target saved in Settings (the app sets it on services.dashboard); 99% by default."""
+    try:
+        from services import dashboard
+        return float(dashboard.TARGET_RECEIPT)
+    except Exception:                                         # noqa: BLE001 - the PDF never fails over a label
+        return 0.99
 
 
 def kpi_cards(tables: dict) -> Table:
@@ -270,18 +340,32 @@ def kpi_cards(tables: dict) -> Table:
     are violations."""
     gap = 4 * mm
 
-    def card(label, value, sub, alert, w):
+    sub_style = _style("kpi_sub_b", parent=S["kpi_sub"], fontSize=7.8, leading=10)
+    rate = _total(tables["Overall notifications received by Irembo"])[1]
+    target = _receipt_target()
+
+    def card(label, value, sub, alert, w, sub_h=20):
         value_style = S["kpi_value"] if not alert else _style("kpi_value_w", parent=S["kpi_value"], textColor=WARN_INK)
-        c = Table([[Paragraph(escape(label), S["kpi_label"])], [Paragraph(escape(value), value_style)],
-                   [Paragraph(escape(sub), S["kpi_sub"])]], colWidths=[w], rowHeights=[12, 22, 20])
+        if label == "SUCCESS RATE":
+            sub += f"\ntarget {target:.0%}"
+        lines = [re.sub(r"(\d[\d,]* payments?)$", r"<font color='#123239'><b>\1</b></font>", escape(x))
+                 for x in sub.split("\n")]
+        head = Paragraph(escape(label), S["kpi_label"])
+        if label == "SUCCESS RATE" and rate is not None:
+            head = with_chip(head, chip("Met") if rate >= target else chip("Below target", ok=False), w - 18)
+        elif alert:
+            head = with_chip(head, chip("Review", ok=False), w - 18)
+        c = Table([[head], [Paragraph(escape(value), value_style)],
+                   [Paragraph("<br/>".join(lines), sub_style)]], colWidths=[w], rowHeights=[14, 24, sub_h])
         c.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), WARN_FILL if alert else colors.white),
-            ("BOX", (0, 0), (-1, -1), 0.5, WARN_STROKE if alert else RULE),
-            ("LINEBEFORE", (0, 0), (0, -1), 3, WARN_STROKE if alert else GREEN),
+            ("BACKGROUND", (0, 0), (-1, -1), CARD_WARN_FILL if alert else colors.white),
+            ("LINEBEFORE", (0, 0), (0, -1), 0.5, BOX_RULE), ("LINEAFTER", (-1, 0), (-1, -1), 0.5, BOX_RULE),
+            ("LINEBELOW", (0, -1), (-1, -1), 0.5, BOX_RULE),
+            ("LINEABOVE", (0, 0), (-1, 0), 3, WARN_STROKE if alert else TEAL),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("LEFTPADDING", (0, 0), (-1, -1), 9),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-            ("TOPPADDING", (0, 0), (-1, 0), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+            ("TOPPADDING", (0, 0), (-1, 0), 8),
             ("TOPPADDING", (0, 1), (-1, -1), 1),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
         ]))
@@ -289,7 +373,9 @@ def kpi_cards(tables: dict) -> Table:
 
     def row(items):
         w = (USABLE - gap * (len(items) - 1)) / len(items)
-        cells = sum(([card(*it, w), ""] for it in items), [])[:-1]
+        lines = max(it[2].count("\n") + 1 + (it[0] == "SUCCESS RATE") for it in items)
+        sub_h = max(20, lines * 10 + 7)                                       # one line per currency
+        cells = sum(([card(*it, w, sub_h), ""] for it in items), [])[:-1]
         t = Table([cells], colWidths=sum(([w, gap] for _ in items), [])[:-1], hAlign="LEFT")
         t.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                                ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
@@ -306,20 +392,19 @@ def kpi_cards(tables: dict) -> Table:
 
 def definitions_box(width: float) -> Table:
     items = [
-        ("Notification receipt rate", "processed payments whose notification reached Irembo. It measures delivery, "
+        ("Success rate", "processed payments whose notification reached Irembo. It measures delivery, "
                                       "not timeliness, and is not an SLA compliance rate."),
         ("SLA violations", "processed payments settled outside the agreed SLA window, as a share of processed."),
         ("Pending", "processed payments still waiting for their notification."),
-        ("Duplicate payments", "paid at the bank while IremboPay records them as paid through another channel."),
         ("Amounts", "shown per currency; the Total row counts transactions only."),
     ]
     rows = [[Paragraph("How to read this report", S["note_h"])]]
     rows += [[Paragraph(f"<b>{escape(k)}</b>: {escape(v)}", S["note"])] for k, v in items]
     box = Table(rows, colWidths=[width])
-    box.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, HAIRLINE), ("BACKGROUND", (0, 0), (-1, -1), TOTAL_FILL),
-                             ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+    box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), TOTAL_FILL),
+                             ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
                              ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
-                             ("TOPPADDING", (0, 0), (-1, 0), 6), ("BOTTOMPADDING", (0, -1), (-1, -1), 6)]))
+                             ("TOPPADDING", (0, 0), (-1, 0), 8), ("BOTTOMPADDING", (0, -1), (-1, -1), 8)]))
     return box
 
 
@@ -328,7 +413,7 @@ def glance_box(tables: dict, width: float) -> Table:
     processed, _ = _total(tables["Overall processed payments"])
     received, rate = _total(tables["Overall notifications received by Irembo"])
     items = [("Payments processed", fmt_count(processed)),
-             ("Notification receipt rate", fmt_pct(rate) if rate is not None else "—")]
+             ("Success rate", fmt_pct(rate) if rate is not None else "—")]
     for label, title in (("SLA violations", "SLA Violated"), ("Pending notifications", "Pending notifications"),
                          ("Duplicate payments", "Duplicate Payment")):
         n, pct = _total(tables[title])
@@ -388,12 +473,14 @@ def tables_block(tables: dict, with_notes: bool = False) -> list:
     return out
 
 
-def section_heading(text: str, note: str = "", badge: str = "", alert: bool = False, width: float = USABLE) -> Table:
+def section_heading(text: str, note: str = "", badge: str = "", alert: bool = False, width: float = USABLE,
+                    light: bool = False) -> Table:
     left = [Paragraph(escape(text), S["h2"])] + ([Paragraph(escape(note), S["h2_note"])] if note else [])
     badge_style = _style("badge", fontName="Helvetica-Bold", fontSize=7.6, leading=9.5, alignment=2,
                          textColor=WARN_INK if alert else MUTED)
     t = Table([[left, Paragraph(escape(badge), badge_style)]], colWidths=[width * 0.66, width * 0.34])
-    t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, 0), 0.8, TEAL), ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+    t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, 0), 0.6 if light else 0.8, BOX_RULE if light else TEAL),
+                           ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
                            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                            ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
     return t
@@ -478,6 +565,7 @@ def build_pdf(rep: dict, made: pd.Timestamp = None) -> bytes:
     main = next((b for b in blocks if b[0] in ("Summary-Monthly", "Summary-Daily")), blocks[0])
     weeks = [b for b in blocks if b[0] == "Summary-Weekly" and b is not main]
     kind, period_name, dates = split_heading(main[1])
+    kind = kind or {"Summary-Weekly": "Week", "Summary-Monthly": "Month", "Summary-Daily": "Day"}.get(main[0], "")
     title = rep.get("title") or period_name or "Report"
     if rep.get("reconciled_on"):
         reconciled = rep["reconciled_on"]
@@ -487,17 +575,16 @@ def build_pdf(rep: dict, made: pd.Timestamp = None) -> bytes:
         reconciled = "—"
     bank = rep.get("full_name") or rep.get("bank") or "Bank"
 
-    story = [header_band(rep, kind, period_name, dates, reconciled), NextPageTemplate("later"), Spacer(1, 5 * mm),
-             kpi_cards(main[2]), Spacer(1, 6 * mm)]
-    badge, alert = sla_badge(main[2])
-    main_head = [section_heading(f"{kind or 'Period'} summary · {period_name}", dates, badge, alert), Spacer(1, 3 * mm)]
+    story = [report_header(bank, kind, period_name, dates, reconciled), NextPageTemplate("later"),
+             Spacer(1, 5 * mm), kpi_cards(main[2]), Spacer(1, 7 * mm)]
+    main_head = [section_heading(f"{kind or 'Period'} summary · {period_name}", dates, light=True),
+                 Spacer(1, 3 * mm)]
     merchants = rep.get("merchants") or {}
     main_tables = tables_block(main[2], with_notes=True)
     story += [KeepTogether(main_head + main_tables[:1]), *main_tables[1:], *merchant_block(merchants.get(main[1]))]
     for i, (_, heading, tables) in enumerate(weeks):
         w_kind, w_name, w_dates = split_heading(heading)
-        badge, alert = sla_badge(tables)
-        head = [section_heading(f"{w_kind} {w_name}".strip() if w_kind else w_name, w_dates, badge, alert),
+        head = [section_heading(f"{w_kind} {w_name}".strip() if w_kind else w_name, w_dates, light=True),
                 Spacer(1, 3 * mm)]
         if i == 0:                                            # the section title always travels with the first week
             head = [Paragraph("WEEKLY BREAKDOWN", S["kpi_label"]), Spacer(1, 2 * mm)] + head
