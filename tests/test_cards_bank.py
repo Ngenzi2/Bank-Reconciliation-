@@ -172,3 +172,21 @@ def test_a_one_gateway_report_is_saved_under_its_own_name():
     assert all(report_history.parse_name(r.name) is None for r in out)        # not a standard report name
     again = report_history.save_part_report(drive, "root", "CARD", period, {"xlsx": b"y"}, "MPGS")
     assert again[0].replaced and len(drive.files) == 2
+
+
+def test_check_looks_for_missing_days_inside_the_period_only():
+    """01/12/2026: July with an export of 29/05 to 19/11 listed every day of June to November as missing for the
+    MPGS accounts; only July's days count now, and rw_irembo_3ds is named as a CyberSource account."""
+    from types import SimpleNamespace as NS
+    bank = engine.get_bank("CARD")
+    day = pd.Timestamp
+    files = [NS(first=day("2026-05-29"), last=day("2026-11-19"), balances={"accounts": ["rw_irembo_3ds"]}),
+             NS(first=day("2026-07-01"), last=day("2026-07-31"), balances={"accounts": ["BOK000181"]}),
+             NS(first=day("2026-07-03"), last=day("2026-07-31"), balances={"accounts": ["BOK000182"]})]
+    july = NS(start=day("2026-07-01"), last_day=day("2026-07-31"))
+    _, lines, blocking = bank.check_files(files, period=july)
+    text = [t for _, t in lines]
+    assert "MPGS BOK000181: 01/07 to 31/07 covered" in text
+    assert "MPGS BOK000182: no export for 01/07, 02/07" in text
+    assert "CyberSource rw_irembo_3ds: 01/07 to 31/07 covered" in text
+    assert "CyberSource bokc00052: no export added" in text and not blocking
