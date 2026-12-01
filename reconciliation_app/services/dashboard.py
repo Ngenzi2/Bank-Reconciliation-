@@ -536,6 +536,124 @@ def _fmt_amount(v: float) -> str:
     return f"{v:,.0f}"
 
 
+SLACK_CURRENCIES = ["RWF", "USD", "EUR", "GBP"]            # always these four columns (the dashboard's tiles)
+
+
+def _code_table(head: list, rows: list) -> str:
+    """A text table for a Slack code box: the first column on the left, the others on the right."""
+    w = [max(len(str(r[i])) for r in [head] + rows) for i in range(len(head))]
+    line = lambda r: "  ".join(str(x).ljust(w[0]) if i == 0 else str(x).rjust(w[i]) for i, x in enumerate(r)).rstrip()
+    return "```\n" + "\n".join([line(head), "─" * len(line(head))] + [line(r) for r in rows]) + "\n```"
+
+
+def top_merchants(facts: list, n: int = 5) -> tuple:
+    """(rows, any data): the n merchants with the most notified transactions (every currency), with their amount per
+    currency: [[merchant, transactions, RWF, USD, EUR, GBP (+ others)]]."""
+    acc, curs, seen = {}, list(SLACK_CURRENCIES), False
+    for f in facts:
+        if f.merchants is None:
+            continue
+        seen = True
+        for (m, c), (k, a) in f.merchants.items():
+            row = acc.setdefault(m, {"n": 0})
+            row["n"] += k
+            row[c] = row.get(c, 0.0) + a
+            if c not in curs:
+                curs.append(c)
+    best = sorted(acc.items(), key=lambda x: (-x[1]["n"], x[0]))[:n]
+    return [[m, f"{r['n']:,}"] + [_fmt_amount(r.get(c, 0.0)) for c in curs] for m, r in best], seen, curs
+
+
+def _summary_parts(span: str, scope: str, now: dict, now_by_bank: dict, before: dict | None, before_label: str,
+                   sent_on, facts: list | None = None) -> dict:
+    """The pieces of the dashboard's Slack message (01/12/2026): title, date, status, the summary table, and under
+    it: one bank in the view -> its top 5 merchants; two or more -> every bank of the view, best first."""
+    sent_on = pd.Timestamp(sent_on if sent_on is not None else pd.Timestamp.now())
+    out = {"title": f"📊 Reconciliation summary — {scope} | {span}", "sent": f"Sent {sent_on.day} {sent_on:%B %Y}",
+           "status": None, "summary": None, "banks": None, "second": "", "empty": ""}
+    r = rates(now)
+    if r["receipt"] is None:
+        return out
+    off = r["receipt"] < TARGET_RECEIPT or r["ontime"] < TARGET_ONTIME
+    out["status"] = (f"{'🔴 Off target' if off else '🟢 On target'} — notified to Irembo {r['receipt']:.2%} "
+                     f"(target {pct_target(TARGET_RECEIPT)})")
+    if r["ontime"] < TARGET_ONTIME:
+        out["status"] += f" · on time {r['ontime']:.1%} (target {pct_target(TARGET_ONTIME)})"
+    curs = SLACK_CURRENCIES + [c for c in now.get("currencies", []) if c not in SLACK_CURRENCIES]
+    a = lambda m, c: now["amounts"].get(c, {}).get(m, 0.0)
+    head = ["Category", "Transactions"] + curs
+    rows = [["Collected", f"{now['processed']:,}"] + [_fmt_amount(a("processed", c)) for c in curs],
+            ["Not notified", f"{now['pending'] + now['duplicate']:,}"]
+            + [_fmt_amount(a("pending", c) + a("duplicate", c)) for c in curs],
+            [" · waiting for notification", f"{now['pending']:,}"] + [_fmt_amount(a("pending", c)) for c in curs],
+            [" · also paid another channel", f"{now['duplicate']:,}"] + [_fmt_amount(a("duplicate", c)) for c in curs]]
+    if before and before.get("processed"):                   # a period to compare with: the change in transactions
+        head.append(f"vs {before_label}" if before_label else "vs before")
+        prev = [before["processed"], before["pending"] + before["duplicate"], before["pending"], before["duplicate"]]
+        for row, b in zip(rows, prev):
+            ch = change(int(row[1].replace(",", "")), b)
+            row.append("–" if ch is None else f"{'▲' if ch > 0 else '▼' if ch < 0 else ''} {abs(ch):.1%}".strip())
+    out["summary"] = (head, rows)
+    here = {code: t for code, t in now_by_bank.items() if t is not None and t.get("processed")}
+    if len(here) == 1:                                       # one bank: its top merchants
+        rows, seen, mcurs = top_merchants(facts or [])
+        out["second"] = "*Top 5 merchants* (notified transactions)"
+        if rows:
+            out["banks"] = (["Merchant", "Transactions"] + mcurs, rows)
+        else:
+            out["empty"] = "No merchant data in these reports." if not seen else "No merchant this period."
+        return out
+    ranked = []                                              # two or more banks: every bank of the view, best first
+    for code, t in here.items():
+        br = rates(t)
+        ranked.append((-br["receipt"], -t["processed"], [engine.BANKS[code].FULL_NAME if code in engine.BANKS else code,
+                                                         f"{t['processed']:,}", f"{t['pending'] + t['duplicate']:,}",
+                                                         f"{br['receipt']:.2%}", f"{t['sla']:,}"]))
+    ranked.sort(key=lambda x: x[:2])
+    out["second"] = "*Banks*"
+    out["banks"] = (["Bank", "Collected", "Not notified", "% notified", "Settled late"], [r for *_, r in ranked])
+    return out
+
+
+def slack_summary(span: str, scope: str, now: dict, now_by_bank: dict, before: dict | None = None,
+                  before_label: str = "", sent_on=None, facts: list | None = None) -> str:
+    """01/12/2026: the dashboard's Slack message as text (code-box tables), for the managerial team: the status
+    against the targets, what was collected and what is not notified (waiting for notification + also paid through
+    another channel; count and money per currency), then the top 5 merchants (one bank) or the banks, best first."""
+    p = _summary_parts(span, scope, now, now_by_bank, before, before_label, sent_on, facts)
+    lines = [f"*{p['title']}*", p["sent"], ""]
+    if p["status"] is None:
+        return "\n".join(lines + ["No report for this period."])
+    lines += [p["status"], "", "*Summary*", _code_table(*p["summary"]), "", p["second"],
+              _code_table(*p["banks"]) if p["banks"] else p["empty"]]
+    return "\n".join(lines)
+
+
+def slack_summary_payload(span: str, scope: str, now: dict, now_by_bank: dict, before: dict | None = None,
+                          before_label: str = "", sent_on=None, tables: int = 2, facts: list | None = None) -> dict:
+    """The same message as Slack blocks with Slack's own tables (lines, like the report message). tables: how many
+    of the two tables are Slack tables (2, 1: the banks as a code box, 0: both code boxes - for a Slack that
+    refuses them)."""
+    p = _summary_parts(span, scope, now, now_by_bank, before, before_label, sent_on, facts)
+    md = lambda x: {"type": "section", "text": {"type": "mrkdwn", "text": x}}
+    raw = lambda x: {"type": "raw_text", "text": str(x)}
+
+    def table(head, rows, native):
+        if not native:
+            return md(_code_table(head, rows))
+        return {"type": "table", "column_settings": [{"is_wrapped": True}] + [{"align": "right"}] * (len(head) - 1),
+                "rows": [[raw(x) for x in head]] + [[raw(x) for x in r] for r in rows]}
+
+    blocks = [{"type": "header", "text": {"type": "plain_text", "text": p["title"][:150], "emoji": True}},
+              {"type": "context", "elements": [{"type": "mrkdwn", "text": p["sent"]}]}]
+    if p["status"] is None:
+        blocks.append(md("No report for this period."))
+    else:
+        blocks += [md(p["status"]), md("*Summary*"), table(*p["summary"], tables >= 1), md(p["second"]),
+                   table(*p["banks"], tables >= 2) if p["banks"] else md(p["empty"])]
+    return {"text": p["title"], "blocks": blocks}
+
+
 def attention(now_by_bank: dict, before_by_bank: dict, label: str) -> list:
     """The problems of the period, worst first: [{"kind", "bank", "title", "detail", "score", "metric"}].
     A missed target first (by how far it is missed), then pending, paid with another channel, missing reports."""
