@@ -2,7 +2,7 @@
 
 The numbers come from engine.read_report() exactly as they are saved in the Excel report; nothing is recalculated
 here, the tables are only laid out for A4 printing:
-  page 1  = light header, key figures, the main summary (5 tables + how to read them)
+  page 1  = light header, key figures, the main summary (5 tables)
   then    = one block per week (as many as fit on a page; a block is never split over two pages)
 Every page has a footer with "Page X of Y"; pages after the first repeat a slim header.
 """
@@ -161,6 +161,8 @@ def needed_widths(t: pd.DataFrame):
         w_vals = max([stringWidth(r[j], "Helvetica-Bold", BODY) for r in rows] + [0])
         w_head = max(stringWidth(word, "Helvetica-Bold", 7.2) for word in h.split())
         widths.append(max(w_vals, w_head) + 2 * PAD + 2)
+    widths[0] += 3                                            # the box's edge padding (8 pt, not PAD)
+    widths[-1] += 3
     return widths
 
 
@@ -220,7 +222,7 @@ def summary_table(title: str, t: pd.DataFrame, width: float, warning: bool = Fal
         if i in total_rows:
             continue
         for j in marked:
-            if warning and r[j] in ("0", "0.00%"):
+            if r[j] in ("0", "0.00%"):
                 continue
             style += [("TEXTCOLOR", (j, i + 2), (j, i + 2), WARN_INK if warning else OK_INK),
                       ("FONTNAME", (j, i + 2), (j, i + 2), "Helvetica-Bold")]
@@ -390,24 +392,6 @@ def kpi_cards(tables: dict) -> Table:
     return grid
 
 
-def definitions_box(width: float) -> Table:
-    items = [
-        ("Success rate", "processed payments whose notification reached Irembo. It measures delivery, "
-                                      "not timeliness, and is not an SLA compliance rate."),
-        ("SLA violations", "processed payments settled outside the agreed SLA window, as a share of processed."),
-        ("Pending", "processed payments still waiting for their notification."),
-        ("Amounts", "shown per currency; the Total row counts transactions only."),
-    ]
-    rows = [[Paragraph("How to read this report", S["note_h"])]]
-    rows += [[Paragraph(f"<b>{escape(k)}</b>: {escape(v)}", S["note"])] for k, v in items]
-    box = Table(rows, colWidths=[width])
-    box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), TOTAL_FILL),
-                             ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-                             ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
-                             ("TOPPADDING", (0, 0), (-1, 0), 8), ("BOTTOMPADDING", (0, -1), (-1, -1), 8)]))
-    return box
-
-
 def glance_box(tables: dict, width: float) -> Table:
     """The key figures of one week (read from its tables), in the free slot next to 'Duplicate Payment'."""
     processed, _ = _total(tables["Overall processed payments"])
@@ -452,12 +436,12 @@ def merchant_block(table, width: float = USABLE) -> list:
     return [Spacer(1, 4 * mm), data_table(disp, width, 7.6, 4, total_row=True, title="Payment per merchant")]
 
 
-def tables_block(tables: dict, with_notes: bool = False) -> list:
+def tables_block(tables: dict, glance: bool = True) -> list:
     """The 5 tables of one block: two columns when every value fits, otherwise one under the other at full width."""
     half = (USABLE - GAP) / 2
     if all(fits(tables[t], half) for t in TABLE_ORDER):
         cells = [summary_table(t, tables[t], half, warning=(t == "SLA Violated")) for t in TABLE_ORDER]
-        cells.append(definitions_box(half) if with_notes else glance_box(tables, half))
+        cells.append(glance_box(tables, half) if glance else "")      # the main block: the 6th place stays empty
         rows = [[cells[i], "", cells[i + 1]] for i in range(0, 6, 2)]
         g = Table(rows, colWidths=[half, GAP, half], hAlign="LEFT")
         g.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -468,8 +452,6 @@ def tables_block(tables: dict, with_notes: bool = False) -> list:
     out = []                                                  # wide values: full width, each table may span pages
     for t in TABLE_ORDER:
         out += [summary_table(t, tables[t], USABLE, warning=(t == "SLA Violated")), Spacer(1, 4 * mm)]
-    if with_notes:
-        out.append(KeepTogether([definitions_box(USABLE)]))
     return out
 
 
@@ -580,7 +562,7 @@ def build_pdf(rep: dict, made: pd.Timestamp = None) -> bytes:
     main_head = [section_heading(f"{kind or 'Period'} summary · {period_name}", dates, light=True),
                  Spacer(1, 3 * mm)]
     merchants = rep.get("merchants") or {}
-    main_tables = tables_block(main[2], with_notes=True)
+    main_tables = tables_block(main[2], glance=False)
     story += [KeepTogether(main_head + main_tables[:1]), *main_tables[1:], *merchant_block(merchants.get(main[1]))]
     for i, (_, heading, tables) in enumerate(weeks):
         w_kind, w_name, w_dates = split_heading(heading)
