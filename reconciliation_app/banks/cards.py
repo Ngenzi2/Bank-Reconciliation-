@@ -48,6 +48,13 @@ PENDING_STATUSES = {"NEW"}
 # the gateway accounts and what they are (step 3 says which ones were added)
 ACCOUNTS = {"bokc00052": "CyberSource", "bokc00053": "CyberSource", "BOK000181": "MPGS", "BOK000182": "MPGS"}
 GATEWAYS = ["CyberSource", "MPGS"]
+# 01/12/2026: other CyberSource merchant IDs of IremboPay; known by name but not expected in every report
+OTHER_ACCOUNTS = {"rw_irembo_3ds": "CyberSource", "irembo1": "CyberSource"}
+
+
+def gateway_of(account) -> str:
+    """'CyberSource' / 'MPGS' for a known gateway account; 'Gateway' when the account is not known."""
+    return ACCOUNTS.get(account) or OTHER_ACCOUNTS.get(account) or "Gateway"
 
 
 # =====================================================================================================================
@@ -201,9 +208,11 @@ def review_reasons(rows: pd.DataFrame) -> pd.Series:
     return out
 
 
-def check_files(statements: list) -> tuple:
+def check_files(statements: list, period=None) -> tuple:
     """(days covered, lines, blocking): which gateway accounts were added and the days each covers. A missing
-    account only warns (an account may have had no payment, or the report may be for one gateway only)."""
+    account only warns (an account may have had no payment, or the report may be for one gateway only).
+    period: the days missing are looked for inside the period only (01/12/2026: an export of 29/05 to 19/11 made
+    July list every day of June to November)."""
     covered, lines, per_account = set(), [], {}
     for f in statements:
         days = set(pd.date_range(f.first, f.last))
@@ -212,12 +221,13 @@ def check_files(statements: list) -> tuple:
             per_account.setdefault(account, set()).update(days)
     if not covered:
         return covered, lines, []
-    every_day = set(pd.date_range(min(covered), max(covered)))
+    every_day = set(pd.date_range(min(covered), max(covered)) if period is None
+                    else pd.date_range(period.start, period.last_day))
     # 30/11/2026: one gateway chosen in step 1 (e.g. MPGS alone): only its accounts are listed
     only = {(getattr(f, "balances", None) or {}).get("only_gateway") for f in statements} - {None}
     listed = [a for a, g in ACCOUNTS.items() if not only or g in only]
     for account in listed + sorted(set(per_account) - set(ACCOUNTS)):
-        label = f"{ACCOUNTS.get(account, 'Gateway')} {account}"
+        label = f"{gateway_of(account)} {account}"
         if account not in per_account:
             lines.append((False, f"{label}: no export added"))
             continue
