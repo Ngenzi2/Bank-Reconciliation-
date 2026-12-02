@@ -99,3 +99,49 @@ def test_the_success_rate_counts_the_invoices_still_new_or_expired():
            "pending_open": {"RWF": 2}}
     html = dashboard_view.kpi_cards(now, None, None)
     assert "<b>2</b> pending" in html                                    # not the report's 3 (one had no invoice)
+
+
+# ---- 02/12/2026: a pending payment received later through another bank (its Comment) moves there in Latest -------
+def test_the_comment_is_a_channel_and_names_a_bank():
+    opts = followup.paid_through_options()
+    assert {"Through I&M channel", "Through Ecobank channel", "Through Bank of Africa channel", "Through BPR channel",
+            "Through BK channel", "Through Cards channel", "Through MoMo channel", "Through another channel"} <= set(opts)
+    assert followup.bank_of_comment("Through BK channel") == "BK"
+    assert followup.bank_of_comment("Through Bank of Africa channel") == "BOA"
+    assert followup.bank_of_comment("BK") == "BK"                         # a comment saved before 02/12/2026
+    assert followup.bank_of_comment("Through MoMo channel") is None and followup.bank_of_comment("checked") is None
+    # the Bank column / filter: received later through BK -> BK; any other decision keeps the bank that had it
+    it = item("a", bank="BPR")
+    assert followup.bank_now(it, {"a": {"decision": "Received later", "comment": "Through BK channel"}}) == "BK"
+    assert followup.bank_now(it, {"a": {"decision": "Refunded", "comment": "Through BK channel"}}) == "BPR"
+    assert followup.bank_now(it, {}) == "BPR"
+    assert followup.INVOICE_RE.fullmatch("886246923183") and not followup.INVOICE_RE.fullmatch("88624692318")
+
+
+def test_publish_keeps_the_bank_a_received_later_item_was_paid_through():
+    drive = FakeDrive()
+    followup.save_decisions(drive, "root", {"a": {"decision": "Received later", "comment": "Through BK channel"},
+                                            "b": {"decision": "Received later", "comment": "Through MoMo channel"},
+                                            "c": {"decision": "Refunded", "comment": "Through BK channel"}},
+                            "ann@irembo.com")
+    pub = followup.publish(drive, "root", "ann@irembo.com")
+    assert pub["keys"] == ["a", "b"] and pub["moved"] == {"a": "BK"}
+
+
+def test_latest_moves_a_payment_to_the_bank_it_was_paid_through():
+    bpr, bk = fact(bank="BPR"), fact(bank="BK")
+    items = [item("a", amount=10_000, paid="2026-10-08", bank="BPR"), item("b", amount=500, paid="2026-10-09", bank="BPR")]
+    dec = {"a": {"decision": "Received later", "moved_to": "BK"}, "b": {"decision": "Received later"}}
+    assert d.moved_items([bpr, bk], items, dec) == {"a": "BK"}
+    new_bpr, new_bk = d.with_followup([bpr, bk], items, dec)
+    # BPR: a leaves (processed and pending, count and amount); b is received later there as before
+    assert new_bpr.counts["processed"]["RWF"] == 99 and new_bpr.amounts["processed"]["RWF"] == 1_567_385_147.0
+    assert new_bpr.counts["pending"]["RWF"] == 1 and new_bpr.counts["later"]["RWF"] == 1
+    # BK: a is processed and received there, so its rate never goes above 100%
+    assert new_bk.counts["processed"]["RWF"] == 101 and new_bk.counts["received"]["RWF"] == 98
+    assert new_bk.amounts["received"]["RWF"] == 1_483_026_451.0
+    t = d.totals([new_bpr, new_bk])
+    assert t["processed"] == 200 and d.rates(d.totals([new_bk]))["receipt"] <= 1
+    # no BK report for that day: the payment stays in BPR (received later there)
+    assert d.moved_items([bpr], items, dec) == {}
+    assert d.with_followup([bpr], items, dec)[0].counts["later"]["RWF"] == 2
