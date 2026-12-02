@@ -1876,8 +1876,8 @@ def accepted_files():
 def folder_field(label: str, key: str, extensions) -> list:
     """A folder path (typed, or chosen with Browse) + its contents (folder_picker.contents: the folder itself and
     every folder under it) - "This computer", picked once for this run, nothing kept on disk, nothing saved as a
-    setting. Reads the folder again only when the path itself changes, so removing a file added from it (the ✕
-    button) stays removed. Returns [(name, content bytes), ...]."""
+    setting. Returns [(name, content bytes), ...]: the whole folder when the path changes, then (02/12/2026) only the
+    files added or changed in it since, so a file copied in later is found and a file removed with ✕ stays removed."""
     scanned_key, pending_key = f"{key}_scanned", f"{key}_pending"
     if pending_key in state:          # a widget's session-state key cannot be set after it is created this run
         state[key] = state.pop(pending_key)       # (Browse stages its result here; applied just before, next run)
@@ -1891,14 +1891,19 @@ def folder_field(label: str, key: str, extensions) -> list:
         elif error:
             st.error(error + " Type or paste the path above instead.", icon="⚠️")
     folder = state.get(key, "").strip()
-    if not folder or state.get(scanned_key) == folder:
+    if not folder:
         return []
-    state[scanned_key] = folder
     path = Path(folder).expanduser()
     if not path.is_dir():
         st.error(f"{folder}: this folder was not found.", icon="⚠️")
         return []
-    return folder_picker.contents(path, extensions)
+    before_folder, before = state.get(scanned_key) or (None, {})
+    now = folder_picker.listing(path, extensions)
+    state[scanned_key] = (folder, now)
+    if before_folder != folder:
+        return folder_picker.contents(path, extensions)
+    changed = {p for p, stamp in now.items() if before.get(p) != stamp}
+    return folder_picker.contents(path, extensions, only=changed) if changed else []
 
 
 # ---- key figures + summary tables (step 5 and a saved report)
@@ -3311,7 +3316,7 @@ def followup_page():
     #      everything below (cards, list, reminder) is the items paid in that period
     ptypes = {"week": "Week", "month": "Month", "quarter": "Quarter", "year": "Year", "all": "All"}
     period_txt = "all periods"
-    all_items = items                         # 26/11/2026: the BPR sheet and the invoices found: every period
+    all_items = items                         # 26/11/2026: the invoices found in a file: every period
     with st.container(key="fu_tools", horizontal=True, vertical_alignment="center", gap="small"):
         with st.container(key="fu_kind_tabs", width="content"):
             ptype = _seg("Period type", list(ptypes), "fu_kind", default="month", fmt=ptypes.get, hide_label=True)
@@ -3669,11 +3674,15 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
     # 26/11/2026: the pending items with no invoice number (every period): a sheet to ask BPR for their invoices, and
     # a file that gives them one (that sheet filled in, a statement with an invoice list, an IremboPay export).
     # 27/11/2026: both in one "No invoice" menu next to Search, no longer under the page
-    lost = followup.no_invoice(all_items, decisions)
+    # 02/12/2026: the menu and the sheet follow the period and the bank chosen ("All" for every period); a file
+    # added still gives an invoice to any period's payment
+    lost = followup.no_invoice([i for i in items if pick == "All" or i["bank"] == pick], decisions)
+    lost_all = followup.no_invoice(all_items, decisions)
 
     @st.dialog("Add invoices from a file", width="medium")
     def add_invoices():
-        st.caption(f"{len(lost):,} pending payment{'s' if len(lost) != 1 else ''} have no invoice number. Upload the "
+        st.caption(f"{len(lost_all):,} pending payment{'s' if len(lost_all) != 1 else ''} (every period) have no "
+                   "invoice number. Upload the "
                    "sheet BPR sent back, a statement with an invoice list on another sheet, or an IremboPay export: "
                    "each row with one invoice number and the payment's bank reference or description gives it that "
                    "invoice. IremboPay is then checked as for any pending invoice.")
@@ -3685,7 +3694,8 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
             except Exception as err:
                 st.error(friendly_error(err, "Reading this file"), icon="⚠️")
                 found = {}
-            st.caption(f"Found in this file: **{len(found):,}** of the {len(lost):,} payments with no invoice number.")
+            st.caption(f"Found in this file: **{len(found):,}** of the {len(lost_all):,} payments with no invoice "
+                       "number.")
             if found and st.button(f"Save {len(found):,} invoice{'s' if len(found) != 1 else ''}", type="primary",
                                    key="fu_inv_save", help="Shared on Google Drive, like the decisions"):
                 try:
@@ -3709,9 +3719,10 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
 .st-key-fu_noinv_menu [data-testid="stCaptionContainer"]{margin:-6px 0 6px 34px}
 .st-key-fu_noinv_menu [data-testid="stCaptionContainer"] p{font-size:12px}
 </style>""")
-        ask = followup.to_ask(all_items, decisions, "BPR")
+        ask = followup.to_ask(lost, decisions, "BPR")
         with tool_slot.popover(f"No invoice ({len(lost):,})", icon=":material/receipt_long:", width="stretch",
-                               help="Pending payments with no invoice number (every period): IremboPay cannot be "
+                               help=f"Pending payments with no invoice number ({period_txt} · "
+                                    f"{engine.bank_name(pick) if pick != 'All' else 'all banks'}): IremboPay cannot be "
                                     "checked for them until they get one"):
             with st.container(key="fu_noinv_menu"):
                 if ask:
@@ -5231,6 +5242,8 @@ elif state.step == 4:     # Report & Export
         go(3)                                   # back to Reconcile & Exception Resolution (one step since 27/10/2026)
     if c3.button("🔄  New report", width="stretch"):
         state.files, state.unopened, state.read_errors, state.result = {}, {}, [], None
+        for k in [k for k in state if str(k).endswith("_folder_" + bank.CODE + "_scanned")]:
+            del state[k]                        # 02/12/2026: the folders are read again for the new report
         state.customize = state.cr_preview = False
         state.report_mem = state.drive_save = None          # the report leaves memory (it is on Drive if saved)
         state.session_folder.clear()                        # only this session's own temporary folder

@@ -48,3 +48,20 @@ def test_two_folders_can_each_have_a_file_of_the_same_name(tmp_path):
     _write(tmp_path / "B" / "1.xlsx", b"from B")
     found = fp.contents(tmp_path, ["xlsx"])
     assert sorted(content for _, content in found) == [b"from A", b"from B"]
+
+
+def test_a_file_copied_in_later_is_found_and_the_others_are_not_read_again(tmp_path):
+    _write(tmp_path / "old.csv")
+    before = fp.listing(tmp_path, ["csv"])
+    _write(tmp_path / "September" / "new.csv")
+    now = fp.listing(tmp_path, ["csv"])
+    changed = {p for p, stamp in now.items() if before.get(p) != stamp}
+    assert [n for n, _ in fp.contents(tmp_path, ["csv"], only=changed)] == ["new.csv"]
+
+
+def test_a_file_replaced_with_new_content_is_read_again(tmp_path):
+    _write(tmp_path / "export.csv", b"a")
+    before = fp.listing(tmp_path, ["csv"])
+    _write(tmp_path / "export.csv", b"a longer export")
+    now = fp.listing(tmp_path, ["csv"])
+    assert [p.name for p, stamp in now.items() if before.get(p) != stamp] == ["export.csv"]

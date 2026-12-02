@@ -22,20 +22,37 @@ from pathlib import Path
 TIMEOUT = 120   # seconds: generous for someone actually browsing, but always bounded
 
 
-def contents(path: Path, extensions) -> list:
-    """Every file matching `extensions` inside `path` AND inside every folder under it, any depth (e.g. choosing
-    "Bpr-irembo" also reads its "July 2026", "August 2026", ... folders - approved 2026-11-02). A hidden folder
-    (its name starts with ".") is not looked into. Returns [(name, content bytes), ...], folder by folder, name by
-    name; a file of the same name in two different folders is still kept apart (duplicate content, not duplicate
-    name, is what is refused when the files are added)."""
+def listing(path: Path, extensions) -> dict:
+    """02/12/2026: the files `contents` would read, without opening them: {file path: (size, time changed)}. A file
+    added, replaced or changed since an earlier listing shows up as a new or different entry."""
     exts = {e.lower().lstrip(".") for e in extensions}
-    found = []
+    found = {}
     for root, dirs, names in os.walk(path):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))      # do not look inside a hidden folder
         for name in sorted(names):
             p = Path(root) / name
             if not name.startswith(("~$", ".")) and p.suffix.lower().lstrip(".") in exts:
-                found.append((name, p.read_bytes()))
+                try:
+                    st = p.stat()
+                except OSError:                     # removed or locked meanwhile
+                    continue
+                found[p] = (st.st_size, st.st_mtime_ns)
+    return found
+
+
+def contents(path: Path, extensions, only=None) -> list:
+    """Every file matching `extensions` inside `path` AND inside every folder under it, any depth (e.g. choosing
+    "Bpr-irembo" also reads its "July 2026", "August 2026", ... folders - approved 2026-11-02). A hidden folder
+    (its name starts with ".") is not looked into. Returns [(name, content bytes), ...], folder by folder, name by
+    name; a file of the same name in two different folders is still kept apart (duplicate content, not duplicate
+    name, is what is refused when the files are added). only: just these file paths (from `listing`)."""
+    found = []
+    for p in listing(path, extensions):
+        if only is None or p in only:
+            try:
+                found.append((p.name, p.read_bytes()))
+            except OSError:                         # removed or locked meanwhile
+                continue
     return found
 
 
