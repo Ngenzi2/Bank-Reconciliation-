@@ -690,9 +690,10 @@ def check_period(period: Period, files: list, bank=None, today=None) -> Check:
                 if is_working_day(d):
                     covered |= set(closed_days_before(d))
         if hasattr(bank, "check_files") and mine:          # the balances: nothing missing between the files
-            covered, more_lines, more_blocking = (bank.check_files(mine, period=period)   # 01/12/2026: Cards
-                                                  if "period" in bank.check_files.__code__.co_varnames
-                                                  else bank.check_files(mine))
+            args = bank.check_files.__code__.co_varnames          # 01/12/2026: Cards takes the period,
+            covered, more_lines, more_blocking = bank.check_files(   # 02/12/2026: and the IremboPay files
+                mine, **({"period": period} if "period" in args else {}),
+                **({"payments": pays} if "payments" in args else {}))
             chk.lines += more_lines
             chk.blocking += more_blocking
         if not mine:
