@@ -189,9 +189,29 @@ def duplicate(rows: pd.DataFrame) -> pd.Series:
     return engine.paid_elsewhere(rows, PROVIDER)
 
 
+MATCH_MINUTES = 10                       # 02/12/2026 (notebook): IremboPay records a card payment 1-5 s after the charge
+
+
+def matched_try(group: pd.DataFrame):
+    """02/12/2026 (from the notebook): the charge IremboPay recorded, when its reference cannot say it (MPGS: the
+    Transaction ID is never IremboPay's SESSION... reference): the same amount, and paid_at at most MATCH_MINUTES
+    after the charge - the closest one. None when no charge fits (the earliest is then counted)."""
+    if "paid_at" not in group:
+        return None
+    paid = pd.to_datetime(group["paid_at"], errors="coerce")
+    gap = (paid - pd.to_datetime(group["Charged at"], errors="coerce")).dt.total_seconds() / 60
+    same = pd.Series(True, index=group.index)
+    if "amount" in group:
+        same = (pd.to_numeric(group["Amount"], errors="coerce").round(2)
+                .eq(pd.to_numeric(group["amount"], errors="coerce").round(2)))
+    fit = gap[same & gap.ge(0) & gap.le(MATCH_MINUTES)]
+    return fit.idxmin() if len(fit) else None
+
+
 def review_reasons(rows: pd.DataFrame) -> pd.Series:
-    """An invoice charged more than once: the charge IremboPay recorded (provider_reference) counts, else the
-    earliest; the others go to Exception Resolution (to refund)."""
+    """An invoice charged more than once: the charge IremboPay recorded counts - by its reference (CyberSource: the
+    Request ID = provider_reference), else by amount and time (MPGS, matched_try), else the earliest; the others go
+    to Exception Resolution (to refund)."""
     out = pd.Series("", index=rows.index, dtype=object)
     found = rows[rows["invoice_number"].notna()]
     ref = found["Gateway reference"].fillna("").astype(str)
@@ -202,17 +222,64 @@ def review_reasons(rows: pd.DataFrame) -> pd.Series:
             continue
         group = group.sort_values("Charged at", kind="stable")
         hit = ref.loc[group.index].eq(recorded.loc[group.index]) & recorded.loc[group.index].ne("")
-        keep = group.index[hit.to_numpy().argmax()] if hit.any() else group.index[0]
+        keep = group.index[hit.to_numpy().argmax()] if hit.any() else (matched_try(group) or group.index[0])
         out[[i for i in group.index if i != keep]] = (
             f"Invoice credited again: charged again by the gateway; the charge counted is {ref.loc[keep]}")
     return out
 
 
-def check_files(statements: list, period=None) -> tuple:
+def _route(reference) -> str:
+    """The gateway of an IremboPay card payment, from its provider_reference: MPGS 'SESSION...', CyberSource 22 digits."""
+    r = str(reference or "").strip()
+    return "MPGS" if r.startswith("SESSION") else "CyberSource" if r.isdigit() and len(r) == 22 else ""
+
+
+def stops_early(statements: list, payments: list, period) -> list:
+    """02/12/2026 (from the notebook): an export that stops before the end of the period. For each account, the time of
+    its last row; the IremboPay card payments of the period that no file has, paid on that account's gateway after
+    that time, mean the account's file is cut short (e.g. bokc00052 ended at 15:46 on 29/11: 34 payments looked
+    "paid in IremboPay, not charged"). -> [(False, line)] - a warning, the Run stays possible."""
+    if not statements or not payments or period is None:
+        return []
+    stmt = pd.concat([f.data for f in statements], ignore_index=True)
+    if stmt.empty:
+        return []
+    stmt = stmt.assign(**{"Charged at": pd.to_datetime(stmt["Charged at"], errors="coerce")})
+    last = stmt.groupby("Account")["Charged at"].max()
+    known_inv = set(stmt["Invoice"].dropna().astype(str).str.strip())
+    known_ref = set(stmt["Gateway reference"].dropna().astype(str).str.strip())
+    pay = pd.concat([f.data for f in payments], ignore_index=True)
+    if pay.empty or "paid_at" not in pay:
+        return []
+    text = lambda col: pay[col].fillna("").astype(str).str.strip() if col in pay else pd.Series("", index=pay.index)
+    paid = pd.to_datetime(pay["paid_at"], errors="coerce")
+    end = pd.Timestamp(period.last_day).normalize() + pd.Timedelta(days=1)
+    card = text("payment_provider").eq(PROVIDER) | text("payment_provider").eq("")
+    if "transaction_status" in pay:
+        card &= text("transaction_status").str.upper().isin(["SUCCESSFUL", ""])
+    missing = (card & paid.ge(pd.Timestamp(period.start)) & paid.lt(end)
+               & ~text("invoice_number").isin(known_inv) & ~text("provider_reference").isin(known_ref))
+    route = text("provider_reference").map(_route)
+    only = {(getattr(f, "balances", None) or {}).get("only_gateway") for f in statements} - {None}
+    lines = []
+    for account, t in last.items():
+        gw = gateway_of(account)
+        if pd.isna(t) or t >= end - pd.Timedelta(minutes=1) or (only and gw not in only):
+            continue
+        n = int((missing & route.eq(gw) & paid.gt(t)).sum())
+        if n:
+            lines.append((False, f"{gw} {account}: the file stops at {t:%d/%m %H:%M}, but IremboPay has {n:,} {gw} card "
+                                 f"payment{'s' if n != 1 else ''} after that time that no file has → download this "
+                                 f"account's export again, up to {end - pd.Timedelta(days=1):%d/%m}"))
+    return lines
+
+
+def check_files(statements: list, period=None, payments=None) -> tuple:
     """(days covered, lines, blocking): which gateway accounts were added and the days each covers. A missing
     account only warns (an account may have had no payment, or the report may be for one gateway only).
     period: the days missing are looked for inside the period only (01/12/2026: an export of 29/05 to 19/11 made
-    July list every day of June to November)."""
+    July list every day of June to November). payments (02/12/2026): the IremboPay files, to find a file that stops
+    early inside a day (stops_early)."""
     covered, lines, per_account = set(), [], {}
     for f in statements:
         days = set(pd.date_range(f.first, f.last))
@@ -234,6 +301,7 @@ def check_files(statements: list, period=None) -> tuple:
         gaps = sorted(every_day - per_account[account])
         lines.append((not gaps, f"{label}: no export for {', '.join(sorted({f'{d:%d/%m}' for d in gaps}))}" if gaps
                       else f"{label}: {min(every_day):%d/%m} to {max(every_day):%d/%m} covered"))
+    lines += stops_early(statements, payments or [], period)
     return covered, lines, []
 
 
@@ -284,8 +352,13 @@ def extra_sheets(rep, attempts, start, end, whole) -> dict:
     from services import cards
     att = attempts[(attempts["Charged at"] >= start) & (attempts["Charged at"] < end)]
     paid = set(rep.loc[whole["processed"], "invoice_number"].dropna())
+    # 02/12/2026 (from the notebook): a card payment after the period's end, in the files, is a later payment too
+    # (failed at 21:08 on the last day, paid at 00:11 the next day: not a failure)
+    after = set(attempts.loc[attempts["Status"].eq("Charged") & (attempts["Charged at"] >= end), "invoice_number"]
+                .dropna())
     tries = att[att["Status"].eq("Failed")].assign(
-        **{"Paid later": lambda x: x["invoice_number"].isin(paid).map({True: "Yes", False: "No"})})
+        **{"Paid later": lambda x: [("Yes" if i in paid else "Yes (after the period)" if i in after else "No")
+                                    for i in x["invoice_number"]]})
     tries = tries.rename(columns={"invoice_number": "Invoice number"})[
         ["Charged at", "Gateway", "Account", "Invoice number", "Amount", "Currency", "Card", "Error", "Reason code",
          "Paid later", "Gateway reference"]].rename(columns={"Charged at": "Tried at"})
