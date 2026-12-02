@@ -48,6 +48,36 @@ DECISIONS = {"Pending": ["Received later", "Refunded", "Not an Irembo payment", 
                          "Failed on both sides"],
              "Paid twice": ["Refunded", "Kept / used for another invoice", "Bank error reversed"],
              NOT_BILL: ["Confirmed transfer", "Bill payment"]}
+# 02/12/2026: the Comment of a decision is chosen from the channels a payment can come through; a pending payment
+# "Received later" through another bank is moved to that bank in the Dashboard's Latest figures (published)
+OTHER_CHANNELS = ["Through MoMo channel", "Through another channel"]
+
+
+def paid_through_options() -> list:
+    """The Comment's choices: "Through BK channel" for every bank of the app, then MoMo and another channel."""
+    return [f"Through {engine.bank_name(c)} channel" for c in engine.BANKS] + OTHER_CHANNELS
+
+
+def bank_of_comment(comment: str):
+    """The bank code a Comment names: "Through BK channel" (or "BK", saved before 02/12/2026) -> "BK"; None for MoMo,
+    another channel or a free text."""
+    names = {engine.bank_name(c): c for c in engine.BANKS}
+    text = _text(comment)
+    m = re.fullmatch(r"Through (.+) channel", text)
+    return names.get(m.group(1) if m else text)
+
+
+def bank_now(item: dict, decisions: dict) -> str:
+    """02/12/2026: the bank an item counts in: the bank of its Comment when it was received later through another
+    bank (as the Dashboard's Latest figures do), else the bank that had it."""
+    d = decisions.get(item["key"], {})
+    to = bank_of_comment(d.get("comment", "")) if d.get("decision") == "Received later" else None
+    return to if to and to != item["bank"] else item["bank"]
+
+
+INVOICE_RE = re.compile(r"8\d{11}")                  # an IremboPay invoice number: 12 digits, the first one 8
+
+
 SHEETS = {"Pending notification": "Pending", "Duplicate payment other channel": "Paid twice",
           "Not a bill payment (BPR)": NOT_BILL}
 CACHE_VERSION = 6                     # 2 (17/11/2026): each item keeps its IremboPay status; 3 (18/11): its channel;
@@ -372,6 +402,14 @@ def publish(client, root_id: str, who: str, scope=None, name: str = "") -> dict:
     # 30/11/2026: also the items "Failed on both sides" (no money arrived: taken off processed and pending)
     board = {"at": datetime.now().strftime(AT), "by": who or "unknown", "keys": as_of("Received later", "keys"),
              "failed": as_of(FAILED_BOTH, "failed")}
+    # 02/12/2026: the received-later items whose Comment names a bank: {key: bank code} (moved there in Latest when
+    # it is another bank than the one that received the money)
+    now_moved = {k: bank_of_comment(d.get("comment", "")) for k, d in merged["decisions"].items()
+                 if d.get("decision") == "Received later" and bank_of_comment(d.get("comment", ""))}
+    kept = dict(merged["dashboard"].get("moved") or {})
+    moved = now_moved if scope is None else {**{k: v for k, v in kept.items() if k not in set(scope)},
+                                             **{k: v for k, v in now_moved.items() if k in set(scope)}}
+    board["moved"] = {k: v for k, v in moved.items() if k in set(board["keys"])}
     _save_own(client, root_id, files, who, name, lambda data: data.__setitem__("dashboard", board))
     return board
 
