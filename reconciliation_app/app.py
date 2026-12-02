@@ -728,8 +728,15 @@ st.markdown(f"""
   .dc-s {{font-size: .82rem; color: var(--rc-muted); margin-top: .1rem;}}
   [class*="st-key-dcard_"] [data-testid="stButtonGroup"] button {{min-height: 2rem; padding: 0 .7rem;}}
   [class*="st-key-dcard_"] [data-testid="stButtonGroup"] button p {{font-size: .85rem;}}
-  [class*="st-key-dash_pdf_"] button, .st-key-dash_xlsx_notif button {{min-height: 2rem; border-radius: 9px;}}
-  [class*="st-key-dash_pdf_"] button p, .st-key-dash_xlsx_notif button p {{font-size: .85rem;}}
+  [class*="st-key-dash_pdf_"] button, [class*="st-key-dash_xlsx_"] button {{min-height: 2rem; height: 2rem;
+      border-radius: 9px; padding: 0 .7rem;}}
+  [class*="st-key-dash_pdf_"] button p, [class*="st-key-dash_xlsx_"] button p {{font-size: .85rem;}}
+  /* 01/12/2026: Transactions | Amount ▾ | Rate: the same height and text as Chart | Table and ⬇ PDF above them */
+  .st-key-dash_bank_tools button {{min-height: 2rem; height: 2rem; padding: 0 .9rem; border-radius: 9px;}}
+  .st-key-dash_bank_tools button p {{font-size: .85rem;}}
+  .st-key-dash_bank_tools [data-baseweb="select"] > div {{min-height: 2rem; height: 2rem; border-radius: 9px;}}
+  .st-key-dash_bank_tools [data-baseweb="select"] div, .st-key-dash_bank_tools [data-baseweb="select"] input {{font-size: .85rem;}}
+  .st-key-dash_bank_tools [data-testid="stSelectbox"] {{margin: 0;}}
   .dash-sub {{font-size: .95rem; color: var(--rc-muted); padding-top: .55rem;}} .dash-sub b {{color: #123239;}}
   .dash-sub2 {{display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;}}
   .bank-chip {{white-space: nowrap;}}
@@ -3647,7 +3654,8 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
             if found and st.button(f"Save {len(found):,} invoice{'s' if len(found) != 1 else ''}", type="primary",
                                    key="fu_inv_save", help="Shared on Google Drive, like the decisions"):
                 try:
-                    with irembo_loading("Saving on Google Drive…"):
+                    # 02/12/2026: a spinner in the pop-up itself (the page's loader cannot be drawn from a pop-up)
+                    with st.spinner("Saving on Google Drive…"):
                         state.fu_found = followup.save_found(client, root, found, current_user(),
                                                              current_user_name())
                     state.toast = f"{len(found):,} invoice{'s' if len(found) != 1 else ''} added"
