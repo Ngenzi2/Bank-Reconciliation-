@@ -266,30 +266,52 @@ def failed_both(items: list, decisions: dict) -> list:
             and decisions.get(i["key"], {}).get("decision") == "Failed on both sides"]
 
 
+def moved_items(facts: list, items: list, decisions: dict) -> dict:
+    """02/12/2026: the received-later items paid through another bank (decisions[key]["moved_to"], from the Comment):
+    {key: bank code} - only when that bank has a report for the item's day (else the item stays where it was)."""
+    out = {}
+    for i in received_later(items, decisions):
+        to = decisions.get(i["key"], {}).get("moved_to")
+        if to and to != i["bank"] and any(f.bank == to and f.start <= i["paid_on"] <= f.end for f in facts):
+            out[i["key"]] = to
+    return out
+
+
 def with_followup(facts: list, items: list, decisions: dict) -> list:
     """24/11/2026: the dashboard's "Latest" figures: each fact as in its report, plus the pending items marked
     "Received later" since, by the day they were paid: their amount is added to the notified (received) amount and
     taken off the pending ones; their number is kept apart ("later") for the Notified transactions tile only. The
     counts of received transactions, the rates and the money collected stay the report's own. New facts: the facts
-    read from the reports are never changed."""
+    read from the reports are never changed.
+    02/12/2026: an item received later through another bank (its Comment, e.g. "BK") moves there: it leaves the bank
+    that had it (processed and pending, count and amount) and counts in the other one as processed and received."""
     later = received_later(items, decisions)
     failed = failed_both(items, decisions)
     if not later and not failed:
         return facts
+    moved = moved_items(facts, items, decisions)
     out = []
     for f in facts:
-        here = [i for i in later if i["bank"] == f.bank and f.start <= i["paid_on"] <= f.end]
-        gone = [i for i in failed if i["bank"] == f.bank and f.start <= i["paid_on"] <= f.end]
-        if not here and not gone:
+        inside = lambda i: f.start <= i["paid_on"] <= f.end
+        here = [i for i in later if i["bank"] == f.bank and inside(i) and i["key"] not in moved]
+        gone = [i for i in failed if i["bank"] == f.bank and inside(i)]
+        leave = [i for i in later if i["bank"] == f.bank and inside(i) and i["key"] in moved]
+        come = [i for i in later if moved.get(i["key"]) == f.bank and inside(i)]
+        if not (here or gone or leave or come):
             out.append(f)
             continue
         counts = {m: dict(v) for m, v in f.counts.items()}
         amounts = {m: dict(v) for m, v in f.amounts.items()}
-        for i in gone:                        # 30/11/2026: failed on both sides - no money arrived
-            c = i["currency"]
+
+        def add(metric, c, n, a):
+            counts.setdefault(metric, {})[c] = max(counts.get(metric, {}).get(c, 0) + n, 0)
+            amounts.setdefault(metric, {})[c] = max(amounts.get(metric, {}).get(c, 0.0) + a, 0.0)
+        for i in gone + leave:                # failed on both sides (no money) / moved to the bank it was paid through
             for m in ("processed", "pending"):
-                counts[m][c] = max(counts[m].get(c, 0) - 1, 0)
-                amounts[m][c] = max(amounts[m].get(c, 0.0) - i["amount"], 0.0)
+                add(m, i["currency"], -1, -i["amount"])
+        for i in come:                        # paid through this bank: processed and received here
+            for m in ("processed", "received"):
+                add(m, i["currency"], 1, i["amount"])
         for i in here:
             c = i["currency"]
             amounts["received"][c] = amounts["received"].get(c, 0.0) + i["amount"]
