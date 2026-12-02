@@ -2630,10 +2630,14 @@ def dashboard_page():
     except Exception:                            # the FOLLOW-UP card is then empty; the Follow-up page says why
         pass
     pub = state.get("fu_published") or {}
-    pub_dec = {k: {"decision": "Received later"} for k in pub.get("keys") or []}
+    # 02/12/2026: + the bank a received-later item was paid through (its Comment), to move it there
+    pub_dec = {k: {"decision": "Received later", "moved_to": (pub.get("moved") or {}).get(k)}
+               for k in pub.get("keys") or []}
     pub_dec.update({k: {"decision": followup.FAILED_BOTH} for k in pub.get("failed") or []})   # 30/11/2026
     latest = state.get("dash_figures") == "latest"
+    n_moved = 0
     if latest:
+        n_moved = len(dashboard.moved_items(facts, fu_items, pub_dec))
         facts = dashboard.with_followup(facts, fu_items, pub_dec)
 
     # ---- the filters (pills at the top right): they apply to every figure, chart and table of the page.
@@ -2783,6 +2787,8 @@ def dashboard_page():
     # under the bar: what the view shows, and what it is missing
     version = (f"Latest · follow-up to {pd.Timestamp(pub['at']):%d/%m/%Y}" if latest and pub.get("at")
                else "Latest · the dashboard was never updated from the follow-up" if latest else "As reported")
+    if latest and n_moved:                 # 02/12/2026: counted in the bank they were paid through (their Comment)
+        version += f" · {n_moved:,} payment{'s' if n_moved != 1 else ''} moved to the bank they were paid through"
     # 01/12/2026: every bank's logo side by side, overlapping, like next to "Bank" in step 1: the ticked banks in
     # front (when not all are ticked), the others lightly faded; a click on a logo ticks / unticks that bank
     # (data-k / data-i: the button it clicks - "All" is the first button, so a bank is its place + 1)
@@ -3326,7 +3332,9 @@ def followup_page():
         return
     # 12/11/2026: the cards follow the Type and Bank chosen below (read from the last run: the filters are drawn
     # after the cards); "Show" is left out, so CHECKED still says how many of them are checked
-    banks_here = sorted({i["bank"] for i in items}, key=lambda c: list(engine.BANKS).index(c) if c in engine.BANKS else 99)
+    # 02/12/2026: an item received later through another bank (its Comment) is listed under that bank
+    banks_here = sorted({followup.bank_now(i, decisions) for i in items},
+                        key=lambda c: list(engine.BANKS).index(c) if c in engine.BANKS else 99)
     # 27/11/2026: no "All" in Show and Type any more: a choice left from before (or a button clicked off) is Pending
     for k in ("fu_view2", "fu_type"):
         if k in state and state[k] in ("All", None):
@@ -3468,7 +3476,7 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
                        format_func=lambda c: "All currencies" if c == "All" else c)
     rows = [i for i in items
             if (show == "All" or (show == "Pending") == (not decisions.get(i["key"], {}).get("decision")))
-            and (kinds == "All" or i["type"] == kinds) and (pick == "All" or i["bank"] == pick)
+            and (kinds == "All" or i["type"] == kinds) and (pick == "All" or followup.bank_now(i, decisions) == pick)
             and (cur == "All" or i.get("currency") == cur)
             and (status == "All" or says(i) == status)]
     # 18/11/2026: 🔍 Search (below the table): the rows holding the text (invoice, reference, merchant, amount, ...)
@@ -3499,7 +3507,10 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
             "_key": i["key"],
             "Status": ("✅ Resolved" if decisions.get(i["key"], {}).get("decision")
                        else f"{'🔴' if followup.days_open(i) > days else '🟡'} Pending · {followup.days_open(i)} days"),
-            "Bank": engine.bank_name(i["bank"]), "Type": i["type"], "Invoice": i["invoice"] or "(no invoice)",
+            # 02/12/2026: received later through another bank: "BK (from BPR)", as the Dashboard counts it
+            "Bank": (engine.bank_name(i["bank"]) if followup.bank_now(i, decisions) == i["bank"]
+                     else f'{engine.bank_name(followup.bank_now(i, decisions))} (from {engine.bank_name(i["bank"])})'),
+            "Type": i["type"], "Invoice": i["invoice"] or "(no invoice)",
             "Invoice found in": i.get("found", ""),        # 26/11/2026: the file that gave an item with none its invoice
             "Description": i.get("description", ""),
             "Bank reference": i["reference"],               # 17/11/2026: the statement's own reference of the credit
@@ -3547,6 +3558,10 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
                             sorted({labelled(d, t) for t, v in followup.DECISIONS.items() for d in v}))
         table["Decision"] = [labelled(d, t) for d, t in zip(table["Decision"], table["Type"])]
         table["Decision"] = table["Decision"].replace("", DASH)
+        # 02/12/2026: the Comment is chosen: the bank (or MoMo / Other) the payment was paid through; a comment typed
+        # before stays a choice of its own row
+        channels = followup.paid_through_options()
+        comment_options = [""] + channels + sorted({c for c in table["Comment"] if c and c not in channels})
         # 18/11/2026: the table's own icons are hidden; Download and Search are buttons below it
         st.markdown('<style>.st-key-fu_table [data-testid="stElementToolbar"] {display: none;}</style>',
                     unsafe_allow_html=True)
@@ -3554,7 +3569,7 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
             table.drop(columns="_key"), hide_index=True, width="stretch",
             # 19/11/2026: + the decision list: an unsaved edit made with another list is dropped (never hidden)
             key=f"fu_editor_{period_txt}_{show}_{kinds}_{status}_{pick}_{query}_{'-'.join(types_here)}",
-            disabled=[c for c in table.columns if c not in ("Decision", "Comment", "_key")],
+            disabled=[c for c in table.columns if c not in ("Decision", "Comment", "Invoice", "_key")],
             column_config={
                 "Amount": st.column_config.NumberColumn("Amount", format="localized"),
                 "Value date": st.column_config.DateColumn(          # 17/11/2026: the bank's date (was "Paid on")
@@ -3583,15 +3598,31 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
                 "Payment type": st.column_config.TextColumn(
                     "Payment type", help="BPR: agent or internet banking bill payment, branch payment, bank transfer, "
                                          "or a transfer IremboPay does not know"),
-                "Comment": st.column_config.TextColumn("Comment", width="medium"),
+                "Comment": st.column_config.SelectboxColumn(
+                    "Comment", options=comment_options, width="medium",
+                    help="The channel it was paid through: a bank, MoMo or Other. Received later through another "
+                         "bank: the Dashboard's Latest figures count it in that bank"),
+                "Invoice": st.column_config.TextColumn(
+                    "Invoice", help="An item with no invoice: type its invoice number (12 digits, starting with 8), "
+                                    "then Save. An invoice from the report cannot be changed"),
                 "IremboPay says": st.column_config.TextColumn("IremboPay says", help="IremboPay checkout, now"),
                 "IremboPay amount": st.column_config.TextColumn(
                     "IremboPay amount", help="The invoice's amount in IremboPay's checkout, now. ⚠ = different from the "
                                              "amount or currency the bank received. IremboPay gives it only for an "
                                              "invoice still open: \"not given\" for one paid or expired.")})
         edited["_key"] = table["_key"].values
-        changes, bad = {}, []
+        changes, bad, typed = {}, [], {}
         for (_, new), (_, old) in zip(edited.iterrows(), table.iterrows()):
+            # 02/12/2026: an invoice typed on a row that had none (checked: 12 digits, the first one 8)
+            inv, was = str(new["Invoice"] or "").strip(), old["Invoice"]
+            if inv != was:
+                if was != "(no invoice)":
+                    bad.append(f"{was}: an invoice from the report cannot be changed")
+                elif inv and inv != "(no invoice)":
+                    if followup.INVOICE_RE.fullmatch(inv):
+                        typed[new["_key"]] = {"invoice": inv, "source": "typed"}
+                    else:
+                        bad.append(f"{inv}: an invoice number has 12 digits and starts with 8")
             dec, com = str(new["Decision"] or "").replace(DASH, ""), str(new["Comment"] or "")
             dec = re.sub(r" \((pending|paid twice|not a bill payment\?)\)$", "", dec)   # the type's label, when several are listed
             before = decisions.get(new["_key"], {})
@@ -3602,16 +3633,20 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
         for b in bad:
             st.error(b, icon="⚠️")
         c1, c3, c4, tool_slot, _ = st.columns([1.6, 1, 1, 1.5, 0.9])
-        if c1.button(f"💾 Save {len(changes)} decision{'s' if len(changes) != 1 else ''}", type="primary",
-                     key="fu_save", disabled=not changes or bool(bad), width="stretch",
+        n_ch = len(changes) + len(typed)                 # 02/12/2026: the decisions and the invoices typed
+        if c1.button(f"💾 Save {n_ch} change{'s' if n_ch != 1 else ''}", type="primary",
+                     key="fu_save", disabled=not n_ch or bool(bad), width="stretch",
                      help="Your decisions are saved only when you click Save. They are shared on Google Drive "
                           "(your own \"Follow-up decisions\" file in Reconciliation Reports): everyone sees the same"):
             try:
                 with irembo_loading("Saving on Google Drive…"):
-                    state.fu_decisions = followup.save_decisions(client, root, changes, current_user(),
-                                                                 current_user_name())
+                    if changes:
+                        state.fu_decisions = followup.save_decisions(client, root, changes, current_user(),
+                                                                     current_user_name())
+                    if typed:
+                        state.fu_found = followup.save_found(client, root, typed, current_user(), current_user_name())
                     state.fu_names = {**(state.get("fu_names") or {}), current_user(): current_user_name()}
-                state.toast = f"{len(changes)} follow-up decision{'s' if len(changes) != 1 else ''} saved"
+                state.toast = f"{n_ch} follow-up change{'s' if n_ch != 1 else ''} saved"
                 st.rerun()
             except DriveError as err:
                 st.error(str(err), icon="⚠️")
