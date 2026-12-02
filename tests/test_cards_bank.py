@@ -190,3 +190,63 @@ def test_check_looks_for_missing_days_inside_the_period_only():
     assert "MPGS BOK000182: no export for 01/07, 02/07" in text
     assert "CyberSource rw_irembo_3ds: 01/07 to 31/07 covered" in text
     assert "CyberSource bokc00052: no export added" in text and not blocking
+
+
+# ---- 02/12/2026: three fixes taken from the notebook (Card Reconciliation: App vs Notebook) ----------------------
+def _read(name, content):
+    bank = engine.get_bank("CARD")
+    return (engine.read_bank_file(name, content, bank) if name != "pay.csv"
+            else engine.read_payment_file(name, content, bank))
+
+
+def test_check_warns_when_an_account_file_stops_early():
+    """Fix 1: bokc00052 stops at 15:46 on the last day; IremboPay has CyberSource payments after that time that no file
+    has -> a warning on that account (not on bokc00053, whose file runs to the end)."""
+    a = cs_export([("Nov 16 2026 09:00:00 AM SAST", "886000000001", REQ[1], "500", "RWF", OK, "100"),
+                   ("Nov 22 2026 03:46:00 PM SAST", "886000000002", REQ[2], "500", "RWF", OK, "100")], "bokc00052")
+    b = cs_export([("Nov 16 2026 09:00:00 AM SAST", "886000000003", REQ[3], "500", "RWF", OK, "100"),
+                   ("Nov 22 2026 11:50:00 PM SAST", "886000000004", REQ[4], "500", "RWF", OK, "100")], "bokc00053")
+    late = "7956099" + "0" * 15                                  # a CyberSource Request ID (22 digits) in no file
+    pay = irembopay_export([
+        ("886000000001", "500", "RWF", "PAID", "2026-11-16 09:00:02", REQ[1], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886000000002", "500", "RWF", "PAID", "2026-11-22 15:46:02", REQ[2], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886000000003", "500", "RWF", "PAID", "2026-11-16 09:00:02", REQ[3], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886000000004", "500", "RWF", "PAID", "2026-11-22 23:50:02", REQ[4], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886000000009", "500", "RWF", "PAID", "2026-11-22 18:30:00", late, "ONLINE_CARD", "SUCCESSFUL")])
+    chk = engine.check_period(engine.make_period("week", "2026-11-16"),
+                              [_read("a.csv", a), _read("b.csv", b), _read("pay.csv", pay)], engine.get_bank("CARD"),
+                              today="2026-12-01")
+    text = [t for _, t in chk.lines]
+    assert any(t.startswith("CyberSource bokc00052: the file stops at 22/11 15:46") and "1 CyberSource card payment " in t
+               for t in text), text
+    assert not any(t.startswith("CyberSource bokc00053: the file stops") for t in text)
+
+
+def test_mpgs_counts_the_try_irembopay_recorded():
+    """Fix 2: MPGS charged one invoice twice; its Transaction ID never equals IremboPay's SESSION reference, so the
+    charge counted is the one with the same amount that IremboPay recorded seconds later - not simply the first."""
+    rows = pd.DataFrame({
+        "invoice_number": ["876320711208"] * 2, "Gateway": ["MPGS"] * 2,
+        "Charged at": pd.to_datetime(["2026-11-17 11:40:00", "2026-11-17 11:54:24"]),
+        "Amount": [5000.0, 5000.0], "Gateway reference": ["t1", "t2"],
+        "provider_reference": ["SESSION0002E90"] * 2, "amount": [5000.0] * 2,
+        "paid_at": pd.to_datetime(["2026-11-17 11:54:27"] * 2)})
+    reasons = card_bank.review_reasons(rows)
+    assert reasons.iloc[1] == "" and reasons.iloc[0].startswith("Invoice credited again") and "t2" in reasons.iloc[0]
+
+
+def test_a_payment_just_after_the_period_is_paid_later(tmp_path):
+    """Fix 3: failed at 21:08 on the last day of the week, paid by card at 00:11 the next day: "Yes (after the
+    period)", not a failure."""
+    stmt = cs_export([
+        ("Nov 17 2026 10:00:00 AM SAST", "886000000001", REQ[1], "500", "RWF", OK, "100"),
+        ("Nov 22 2026 09:08:00 PM SAST", "886332083660", REQ[2], "700", "RWF", FAIL, "476"),
+        ("Nov 23 2026 12:11:00 AM SAST", "886332083660", REQ[3], "700", "RWF", OK, "100")])
+    pay = irembopay_export([
+        ("886000000001", "500", "RWF", "PAID", "2026-11-17 10:00:02", REQ[1], "ONLINE_CARD", "SUCCESSFUL"),
+        ("886332083660", "700", "RWF", "PAID", "2026-11-23 00:11:03", REQ[3], "ONLINE_CARD", "SUCCESSFUL")])
+    engine.run(tmp_path, engine.make_period("week", "2026-11-16"), [_read("cs.csv", stmt), _read("pay.csv", pay)],
+               bank=engine.get_bank("CARD"), report_dir=tmp_path, require_review=False)
+    book = openpyxl.load_workbook(next(Path(tmp_path).rglob("*.xlsx")), read_only=True)
+    cells = [str(c) for row in book["Failed tries"].iter_rows(values_only=True) for c in row if c is not None]
+    assert "Yes (after the period)" in cells
