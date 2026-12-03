@@ -16,7 +16,8 @@ Reconciliation Reports), so everyone sees the same; anyone using the app can rec
 Decisions: a pending item (paid at the bank, IremboPay still NEW) -> Received later · Refunded · Not an Irembo
 payment; a paid-twice item -> Refunded · Kept / used for another invoice · Bank error reversed. "Received later"
 is added to the dashboard's notified money in its "Latest" figures once someone clicks "Update the dashboard" on the
-Follow-up page (24/11/2026); the reports and their rates are never changed.
+Follow-up page (24/11/2026); a saved report is never changed. 02/12/2026: a report made AFTER the follow-up uses its
+decisions and invoices found for the payments still pending (engine.with_followup, sheet "Follow-up applied").
 
 26/11/2026 (BPR):
     - The credits of the "Not a bill payment (BPR)" sheet are items too ("Not a bill payment?"), checked in the BPR

@@ -178,6 +178,42 @@ def with_extra_decisions(rows: pd.DataFrame, m: dict, window: pd.Series) -> dict
     return out
 
 
+# 02/12/2026 (team): a report made after the follow-up uses its decisions on the payments still pending, so Pending
+# only holds what is still to follow up. Received later, Confirmed transfer, Refunded -> Notified; Failed on both
+# sides, Not an Irembo payment, Received later through another bank (it counts in that bank) -> out of Processed.
+# The decisions applied are listed in the report ("Follow-up applied").
+FOLLOWUP_NOTIFIED = {"Received later", "Confirmed transfer", "Refunded"}
+FOLLOWUP_OUT = {"Failed on both sides", "Not an Irembo payment"}
+FOLLOWUP_SHEET = "Follow-up applied"
+
+
+def followup_key(rows: pd.DataFrame, bank=None) -> pd.Series:
+    """The Follow-up page's key of each row as a pending item: bank|Pending|invoice|reference|amount."""
+    bank = get_bank(bank)
+    c = bank.COLUMNS
+    text = lambda s: s.astype(object).where(s.notna(), "").astype(str).str.strip().replace(
+        {"nan": "", "None": "", "NaT": ""})
+    ref = text(rows[c["reference"]]) if c.get("reference") and c["reference"] in rows else pd.Series("", index=rows.index)
+    amount = pd.to_numeric(rows[c["amount"]], errors="coerce").fillna(0.0)
+    return (f"{bank.CODE}|Pending|" + text(rows["invoice_number"]) + "|" + ref + "|"
+            + amount.map("{:.2f}".format))
+
+
+def with_followup(rows: pd.DataFrame, m: dict) -> dict:
+    """The tables `m` (masks) after the follow-up decisions (rows["_fu_decision"]) of the rows still pending."""
+    if "_fu_decision" not in rows:
+        return m
+    decision = rows["_fu_decision"].fillna("").astype(str)
+    moved = rows["_fu_moved"].fillna(False).astype(bool)
+    pending = m["pending"]
+    out_ = pending & (decision.isin(FOLLOWUP_OUT) | (decision.eq("Received later") & moved))
+    notified = pending & decision.isin(FOLLOWUP_NOTIFIED) & ~out_
+    res = {k: v & ~out_ for k, v in m.items()}
+    res["pending"] = pending & ~out_ & ~notified
+    res["received"] = res["received"] | notified
+    return res
+
+
 PAID_SINCE = ("Paid in IremboPay since (checkout) - IremboPay had it as NEW in the payment file, so it stays in "
               "Pending")
 
@@ -963,6 +999,7 @@ def one_payment_per_invoice(payments: pd.DataFrame) -> pd.DataFrame:
             .drop_duplicates("invoice_number", keep="first").drop(columns="_successful").reset_index(drop=True))
 
 
+EXPIRED_COMMENT = "Invoice expired (IremboPay checkout)"
 # what IremboPay's checkout says decides a credit the payment file does not have: (Report table, payment_status)
 CHECK_DECIDES = {"Paid": ("Paid with other channel", ""), "Expired": ("Pending notification", "NEW"),
                  "Open, not paid yet": ("Pending notification", "NEW")}
@@ -1025,7 +1062,7 @@ def rule_decisions(review: pd.DataFrame, payments: pd.DataFrame, bank=None, answ
     decide(found & paid_at.isna(), "in IremboPay, not paid yet", "Pending notification", "NEW")
     for said, (choice, status) in CHECK_DECIDES.items():
         decide(~found & answer.eq(said), f"IremboPay check: {said.lower()}", choice, status,
-               comment="Invoice expired (IremboPay checkout)" if said == "Expired" else "")
+               comment=EXPIRED_COMMENT if said == "Expired" else "")
     return out, summary
 
 
@@ -1398,7 +1435,7 @@ class RunResult:
 def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare: bool = False,
         require_review: bool = True, bank=None, report_dir: Path | None = None,
         previous_report: Path | None = None, checkout: dict | None = None,
-        checkout_currency: dict | None = None) -> RunResult:
+        checkout_currency: dict | None = None, followup: dict | None = None) -> RunResult:
     """Reconcile the uploaded files for one bank and period, and write the report.
     report_dir: where the Excel is written (default output/; the app gives a temporary folder).
     previous_report: the report compared with (default: looked for in output/).
@@ -1406,6 +1443,9 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
     CHECKOUT_ALL: Ecobank, BPR); kept in the report's Payment details ("IremboPay check").
     checkout_currency: {invoice: currency} IremboPay's checkout gave (open invoices only); used by banks with
     CURRENCY_FROM_CHECKOUT (Ecobank, BPR) for a credit not paid in the payment file.
+    followup (02/12/2026): the Follow-up page's {"decisions": {key: {"decision", "moved", "by", "at"}},
+    "invoices": {key: invoice}}: an invoice found for a credit with none is used when the payment file has it, and
+    the decisions are applied to the credits still pending (with_followup).
     Steps: A payments  B statement  C match  D review  E SLA  F summary tables  G totals check  H comparison
     I report + run log."""
     bank = get_bank(bank)
@@ -1447,6 +1487,12 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
     attempts = statement                                  # every statement row (some banks keep one per invoice)
     if hasattr(bank, "one_row_per_invoice"):
         statement = bank.one_row_per_invoice(statement, payments).reset_index(drop=True)
+    if followup:                                          # 02/12/2026: the follow-up's decisions and invoices found
+        statement["_fu_key"] = followup_key(statement, bank)
+        found = statement["_fu_key"].map(followup.get("invoices") or {})
+        use = statement["invoice_number"].isna() & found.isin(set(payments["invoice_number"].astype(str)))
+        statement.loc[use, "invoice_number"] = found[use]
+        statement["_fu_invoice_found"] = use
     res.timings["read"] = time.perf_counter() - t0
 
     # ---- C. match: every statement row with its IremboPay payment (by invoice number) ----
@@ -1534,6 +1580,18 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
         merged.loc[auto, "payment_status"] = "NEW"
         merged.loc[auto, "review_status"] = "Pending notification (no invoice number)"
         res.add("info", f"{int(auto.sum())} credit(s) with no invoice number are in Pending notification.")
+    if checkout is not None and "review_status" in merged:
+        # 02/12/2026: "invoice expired" follows what the checkout says now, not a comment copied from an earlier
+        # review (an expired invoice can be opened again)
+        status = merged["review_status"].fillna("").astype(str)
+        said = merged["invoice_number"].map(lambda i: checkout.get(str(i), "") if pd.notna(i) else "")
+        pend = status.isin(["Pending notification", "Pending notification (invoice expired)"]) & said.ne("")
+        merged.loc[pend & said.eq("Expired"), "review_status"] = "Pending notification (invoice expired)"
+        reopened = pend & said.ne("Expired") & status.eq("Pending notification (invoice expired)")
+        merged.loc[reopened, "review_status"] = "Pending notification"
+        old = merged["review_comment"].fillna("").astype(str).eq(EXPIRED_COMMENT) if "review_comment" in merged \
+            else pd.Series(False, index=merged.index)
+        merged.loc[pend & said.ne("Expired") & old, "review_comment"] = ""
     res.messages += msgs
     res.review = review.drop(columns="_key").reset_index(drop=True)
     res.not_reviewed = counts["Not reviewed"]
@@ -1555,6 +1613,10 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
     rep = (merged[merged["period"] == "current"].sort_values(present(paid_on, posted, ref))
            .reset_index(drop=True))
     has_invoice = rep["invoice_number"].notna()
+    if followup and "_fu_key" in rep:                      # 02/12/2026: the follow-up decisions (with_followup)
+        chosen = rep["_fu_key"].map(followup.get("decisions") or {})
+        rep["_fu_decision"] = chosen.map(lambda d: d.get("decision", "") if isinstance(d, dict) else "")
+        rep["_fu_moved"] = chosen.map(lambda d: bool(d.get("moved")) if isinstance(d, dict) else False)
     if checkout is not None:                               # what IremboPay's checkout said, before the run
         rep["IremboPay check"] = rep["invoice_number"].map(lambda i: checkout.get(str(i), "") if pd.notna(i) else "")
     bank_currency = rep["Currency"].copy()                 # as the statement has it (kept in the statement sheet)
@@ -1609,7 +1671,7 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
         rep[counted_col] = ""
         rep.loc[extra_, counted_col] = rep.loc[extra_, "invoice_number"].map(counted).fillna("")
 
-    def table_rows(a, b):
+    def table_rows(a, b, use_followup=True):
         """Rows of each of the 5 tables for [a, b): the bank's own rule, or by payment date (default).
         Rule (26/10/2026): Processed = every credit on the statement whose bank date is in [a, b), each invoice once
         (a second credit goes to Exception Resolution). Notification received = processed, paid (paid_at) through
@@ -1617,14 +1679,16 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
         rules do not cover is decided in Exception Resolution. SLA violated = the late ones of Processed."""
         window = (rep[paid_on] >= a) & (rep[paid_on] < b)        # the bank date (Value Date, VALUE_DATE, Request Date)
         if hasattr(bank, "tables"):
-            return with_extra_decisions(rep, bank.tables(rep, attempts, a, b), window)
+            m = with_extra_decisions(rep, bank.tables(rep, attempts, a, b), window)
+            return with_followup(rep, m) if use_followup else m
         processed = window & ~rep["is_extra_credit"]              # every credit on the statement, each invoice once
         received = processed & rep["notification_received"]
         duplicate = processed & rep["paid_other_channel"] & ~received
         pending = processed & rep["is_pending"] & ~received & ~duplicate
-        return with_extra_decisions(rep, {"processed": processed, "received": received,
-                                          "sla": processed & rep["sla_status"].eq("SLA violated"), "pending": pending,
-                                          "duplicate": duplicate}, window)
+        m = with_extra_decisions(rep, {"processed": processed, "received": received,
+                                       "sla": processed & rep["sla_status"].eq("SLA violated"), "pending": pending,
+                                       "duplicate": duplicate}, window)
+        return with_followup(rep, m) if use_followup else m
 
     def build_summary5(a, b):
         """The 5 summary tables for [a, b): one row per currency + a total row (count only, no amount).
@@ -1774,6 +1838,30 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
     whole = table_rows(start, end)
     rep["Report note"] = table_notes(rep, whole, bank)          # an invoice credited more than once: why, where
     rep["Report note"] = checkout_notes(rep, whole)              # pending, but paid in IremboPay since (checkout)
+    applied = pd.DataFrame()
+    if "_fu_decision" in rep:                                    # 02/12/2026: what the follow-up decisions changed
+        was = table_rows(start, end, use_followup=False)["pending"]
+        moved = was & ~whole["pending"]
+        found_inv = rep["_fu_invoice_found"].fillna(False).astype(bool)
+        for i in rep.index[moved | found_inv]:
+            d = (followup.get("decisions") or {}).get(rep.at[i, "_fu_key"], {})
+            parts = ([f"Invoice from the follow-up ({rep.at[i, 'invoice_number']})"] if found_inv[i] else []) + (
+                [f"Follow-up: {d.get('decision', '')}" + (f" ({d.get('by', '')}, {d.get('at', '')})"
+                                                          if d.get("by") else "")] if moved[i] else [])
+            note = "; ".join(parts)
+            rep.at[i, "Report note"] = f"{note}. {rep.at[i, 'Report note']}" if rep.at[i, "Report note"] else note
+        where = pd.Series("", index=rep.index, dtype=object)
+        for name, mask in (("Notified", whole["received"]), ("Duplicate", whole["duplicate"]),
+                           ("Pending", whole["pending"])):
+            where[mask & where.eq("")] = name
+        where[moved & ~whole["processed"]] = "Not in Processed"
+        rows_ = rep[moved | found_inv]
+        applied = pd.DataFrame({
+            "Bank date": rows_[paid_on], "Bank reference": rows_[ref] if ref else "", "Amount": rows_[amount],
+            "Currency": rows_["Currency"], "Invoice": rows_["invoice_number"],
+            "Invoice found in follow-up": found_inv[rows_.index].map({True: "Yes", False: ""}),
+            "Decision": rows_["_fu_decision"], "Counted in": where[rows_.index],
+            "Follow-up key": rows_["_fu_key"]})          # the dashboard does not add these again (Latest)
     no_own = option(bank, "CURRENCY_FROM_IREMBOPAY", False)      # BPR: the statement has no currency of its own
     before = "the file name gave" if no_own else "the bank statement says"
     for i in rep.index[bank_currency.ne(rep["Currency"])]:       # 13/11/2026: the currency is IremboPay's own
@@ -1791,6 +1879,9 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
                                         + ["Source file"]]}
     if hasattr(bank, "extra_sheets"):
         sheets.update(bank.extra_sheets(rep, attempts, start, end, whole))
+    if not applied.empty:
+        sheets[FOLLOWUP_SHEET] = applied.sort_values("Bank date")
+        res.add("info", f"{len(applied)} payment(s) use what was decided in Follow-up (sheet {FOLLOWUP_SHEET}).")
     sheets[details_sheet(bank)] = detail
     if option(bank, "IREMBOPAY_SHEET", None):            # BK: the IremboPay file's rows of the period, as they are
         sheets[bank.IREMBOPAY_SHEET] = irembopay_rows(pd.concat(pays, ignore_index=True), rep, start, end)
@@ -2498,7 +2589,8 @@ class _Book:
 def read_report(path: Path, count_reviewed: bool = True) -> dict:
     """Read a saved report back: {"report_type", "bank", "title", "blocks": [(sheet, heading, tables)], "not_found",
     "reconciled_on" ('Thursday 08/10/2026', or "" for reports made before it was recorded),
-    "merchants": {heading: Payment per merchant table} (empty for reports made before 12/10/2026)}.
+    "merchants": {heading: Payment per merchant table} (empty for reports made before 12/10/2026),
+    "followup_keys": the Follow-up items whose decision the report already counts (02/12/2026)}.
     Works for reports made by this app (same layout as _write_summary). count_reviewed=False skips the count of
     reviewed rows ("not_found" = 0) and so the large Payment details sheet: the dashboard does not use it."""
     path = Path(path)
@@ -2552,6 +2644,13 @@ def read_report(path: Path, count_reviewed: bool = True) -> dict:
                     col = _right_col(ws, base + 2 + slot * GS_STEP, col, MERCHANT_TITLE)
                     if col is not None:
                         merchants[heading] = _read_merchant_table(ws, base + 2 + slot * GS_STEP, col)
+        followup_keys = set()                                     # 02/12/2026: the follow-up decisions applied
+        if FOLLOWUP_SHEET in wb.sheetnames:
+            rows = wb[FOLLOWUP_SHEET].rows
+            headers = list(rows[0]) if rows else []
+            if "Follow-up key" in headers:
+                col = headers.index("Follow-up key")
+                followup_keys = {str(r[col]) for r in rows[1:] if len(r) > col and r[col]}
         not_found = 0                                             # rows that went through the review
         details = details_sheet(code, wb.sheetnames)
         if count_reviewed and details in wb.sheetnames:
@@ -2566,7 +2665,7 @@ def read_report(path: Path, count_reviewed: bool = True) -> dict:
         raise ReconError(f"{path.name}: this report cannot be shown (it was not made by this app).")
     return {"report_type": kind, "bank": bank_name(code), "full_name": BANKS[code].FULL_NAME if code in BANKS else code,
             "title": period_title(kind, report_label(path)), "blocks": blocks, "not_found": not_found,
-            "reconciled_on": reconciled_on, "merchants": merchants}
+            "reconciled_on": reconciled_on, "merchants": merchants, "followup_keys": followup_keys}
 
 
 def _notebook_table(ws, top: int, n_currencies: int, col: int = 2) -> pd.DataFrame:

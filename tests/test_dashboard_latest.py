@@ -145,3 +145,17 @@ def test_latest_moves_a_payment_to_the_bank_it_was_paid_through():
     # no BK report for that day: the payment stays in BPR (received later there)
     assert d.moved_items([bpr], items, dec) == {}
     assert d.with_followup([bpr], items, dec)[0].counts["later"]["RWF"] == 2
+
+
+def test_an_item_the_report_already_counts_is_not_added_again():
+    # 02/12/2026: a report made after the follow-up lists the decisions it used ("Follow-up applied")
+    import pandas as pd
+    from services import dashboard as d
+    f = d.Fact("BPR", "month", pd.Timestamp("2026-11-01"), pd.Timestamp("2026-11-30"),
+               {"processed": {"RWF": 10}, "received": {"RWF": 10}, "pending": {"RWF": 0}},
+               {"processed": {"RWF": 1000.0}, "received": {"RWF": 1000.0}, "pending": {"RWF": 0.0}},
+               applied=frozenset({"k1"}))
+    item = {"key": "k1", "bank": "BPR", "type": "Pending", "paid_on": pd.Timestamp("2026-11-10"),
+            "amount": 100.0, "currency": "RWF"}
+    out = d.with_followup([f], [item], {"k1": {"decision": "Received later"}})
+    assert out[0].counts == f.counts and out[0].amounts == f.amounts

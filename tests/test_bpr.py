@@ -451,3 +451,81 @@ def test_a_doc_id_not_in_irembopay_takes_the_checkout_currency_when_there_is_one
 
     plain = e.run(tmp_path / "b", AUG, files, sla_days=1, bank="BPR", report_dir=tmp_path / "r")   # no checkout: as before
     assert plain.review["Currency"].iloc[0] == "RWF"
+
+
+# ---- 02/12/2026: a report made after the follow-up uses its decisions --------------------------------------------
+def run_fu(tmp_path, followup, pays=PAYS):
+    files = [read(statement(ROWS)), e.read_payment_file("p.csv", payments(pays), "BPR")]
+    return e.run(tmp_path / "base", AUG, files, sla_days=1, require_review=False, bank="BPR",
+                 report_dir=tmp_path / "r", followup=followup)
+
+
+def totals(res):
+    t = e.counts_of(res.blocks[-1][2])
+    n = {k: v["Total"] for k, v in t.items()}
+    assert n["Overall processed payments"] == (n["Overall notifications received by Irembo"]
+                                               + n["Pending notifications"] + n["Duplicate Payment"])
+    return n
+
+
+FT3 = "BPR|Pending||FT3|700.00"           # the Follow-up key of FT3 (no invoice number, 700 RWF)
+
+
+def test_a_payment_received_later_is_notified_and_not_pending(tmp_path):
+    res = run_fu(tmp_path, {"decisions": {FT3: {"decision": "Received later", "by": "Teta", "at": "26/11"}}})
+    n = totals(res)
+    assert n["Overall processed payments"] == 6 and n["Pending notifications"] == 0
+    assert n["Overall notifications received by Irembo"] == 5
+    applied = res.sheets[e.FOLLOWUP_SHEET]
+    assert applied["Follow-up key"].tolist() == [FT3] and applied["Counted in"].tolist() == ["Notified"]
+    note = res.sheets["Matched details"].set_index("BANK_REFERENCE").loc["FT3", "Report note"]
+    assert note.startswith("Follow-up: Received later (Teta, 26/11)")
+    assert e.read_report(res.report_file, count_reviewed=False)["followup_keys"] == {FT3}
+
+
+def test_confirmed_transfer_and_refunded_are_notified(tmp_path):
+    for decision in ("Confirmed transfer", "Refunded"):
+        n = totals(run_fu(tmp_path / decision, {"decisions": {FT3: {"decision": decision}}}))
+        assert n["Overall processed payments"] == 6 and n["Overall notifications received by Irembo"] == 5
+
+
+def test_failed_on_both_sides_and_moved_payments_leave_processed(tmp_path):
+    for i, d in enumerate([{"decision": "Failed on both sides"}, {"decision": "Not an Irembo payment"},
+                           {"decision": "Received later", "moved": True}]):
+        n = totals(run_fu(tmp_path / str(i), {"decisions": {FT3: d}}))
+        assert n["Overall processed payments"] == 5 and n["Pending notifications"] == 0
+
+
+def test_an_invoice_found_in_the_follow_up_is_matched(tmp_path):
+    pays = PAYS + [("886000000003", 700, "RWF", "2026-08-03 12:00:30", "BPR_RW", "")]     # BPR cannot find it
+    res = run_fu(tmp_path / "a", {"invoices": {FT3: "886000000003"}}, pays)
+    n = totals(res)
+    assert n["Pending notifications"] == 0 and n["Overall notifications received by Irembo"] == 5
+    assert res.sheets[e.FOLLOWUP_SHEET]["Invoice found in follow-up"].tolist() == ["Yes"]
+    # an invoice the payment file does not have is not used: the credit stays pending with no invoice number
+    res = run_fu(tmp_path / "b", {"invoices": {FT3: "886000000099"}})
+    assert totals(res)["Pending notifications"] == 1
+    assert e.FOLLOWUP_SHEET not in res.sheets
+
+
+def test_without_follow_up_nothing_changes(tmp_path):
+    assert totals(run_fu(tmp_path, None)) == totals(run_fu(tmp_path / "empty", {"decisions": {}, "invoices": {}}))
+
+
+def test_expired_follows_what_the_checkout_says_now(tmp_path):
+    # 02/12/2026: a decision saved when the invoice had expired (its comment says so) is reused; the invoice was
+    # opened again since: the report says Pending notification, not "invoice expired"
+    rows = ROWS + [("2026-08-05", "FT9", "SZAAA9", "886000000009", "2026-08-05 09:00:00", 0, 400)]
+    files = [read(statement(rows)), e.read_payment_file("p.csv", payments(PAYS), "BPR")]
+    go = lambda answer: e.run(tmp_path / "base", AUG, files, sla_days=1, require_review=False, bank="BPR",
+                              report_dir=tmp_path / "r", checkout={"886000000009": answer})
+    review = go("Expired").review
+    review, _ = e.rule_decisions(review, files[1].data, "BPR", {"886000000009": "Expired"})
+    review["Reviewed (Yes/No)"] = "Yes"
+    e.save_decisions(tmp_path / "base", AUG, review, "BPR")
+    status = lambda res: res.sheets["Pending notification"].set_index("BANK_REFERENCE").loc["FT9", "review_status"]
+    assert status(go("Expired")) == "Pending notification (invoice expired)"
+    res = go("Open, not paid yet")
+    assert status(res) == "Pending notification"
+    assert res.sheets["Pending notification"].set_index("BANK_REFERENCE").loc["FT9", "review_comment"] in ("", None) \
+        or pd.isna(res.sheets["Pending notification"].set_index("BANK_REFERENCE").loc["FT9", "review_comment"])

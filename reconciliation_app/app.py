@@ -1126,6 +1126,28 @@ def card_gateway_files(acc):
     return out
 
 
+def followup_for_run():
+    """02/12/2026: the Follow-up page's decisions and invoices found for this bank, used by the report
+    (engine.run followup); (data or None, why not used or "")."""
+    client, problem = drive_client()
+    root = config.load().reports_root_folder_id
+    if client is None or not root:
+        return None, problem or "no reports folder is set"
+    try:
+        everyone = followup.load_all(client, root)
+    except Exception as err:
+        return None, friendly_error(err, "Reading the follow-up decisions")
+    names = everyone.get("names") or {}
+    mine = bank.CODE + "|Pending|"
+    decisions = {k: {**d, "by": names.get(d.get("by"), d.get("by", "")),
+                     "moved": d.get("decision") == "Received later"
+                     and (followup.bank_of_comment(d.get("comment", "")) or bank.CODE) != bank.CODE}
+                 for k, d in everyone["decisions"].items() if k.startswith(mine)}
+    invoices = {k: f["invoice"] for k, f in (everyone.get("invoices") or {}).items()
+                if k.startswith(mine) and f.get("invoice")}
+    return {"decisions": decisions, "invoices": invoices}, ""
+
+
 def run_reconciliation(acc):
     """engine.run for the current period, with the report written in the session's temporary folder. When a report
     is made, its Excel and PDF are read into memory (state.report_mem) and the file is deleted; the previous report
@@ -1145,9 +1167,13 @@ def run_reconciliation(acc):
         # 13/11/2026: the currency the checkout gave (open invoices); used by Ecobank and BPR (CURRENCY_FROM_CHECKOUT)
         currencies = irembopay_checker().currencies()
         acc = card_gateway_files(acc)            # 30/11/2026: Cards, one gateway alone: only its charges
+        fu, fu_problem = followup_for_run()      # 02/12/2026: what was decided in Follow-up counts in the report
         res = engine.run(BASE_DIR, period, acc, sla_days=sla_days, compare=compare, bank=bank,
                          report_dir=session.private(), previous_report=prev_file, checkout=checkout,
-                         checkout_currency=currencies)
+                         checkout_currency=currencies, followup=fu)
+        if fu is None:
+            res.add("warning", f"The Follow-up decisions were not used ({fu_problem}): payments already followed up "
+                               "may show as Pending.")
         if prev_info is not None:
             kind = "No-Transaction Report" if "No-Transaction" in (res.compared_with or "") else "report"
             res.compared_with = f"{period.previous().name} ({kind} {prev_info['where']})"

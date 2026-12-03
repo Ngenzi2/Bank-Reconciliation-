@@ -23,7 +23,7 @@ import pickle
 import uuid
 from pathlib import Path
 
-VERSION = 4                     # 4: a notebook-made report's own merchant table is read too
+VERSION = 5                     # 4: a notebook-made report's own merchant table is read too; 5: Follow-up applied
 
 
 def key(record) -> str:

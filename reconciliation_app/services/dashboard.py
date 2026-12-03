@@ -59,6 +59,7 @@ class Fact:
     weekend_known: bool = False                       # False: the report's details could not be read
     record: object = None                             # the report file it comes from (report_history.Record)
     source: str = "month"                             # the kind of report it was read from
+    applied: frozenset = frozenset()                  # 02/12/2026: Follow-up items the report already counts
 
 
 # =====================================================================================================================
@@ -124,7 +125,8 @@ def facts_from_report(rep: dict, record, weekend: dict | None = None) -> list:
             continue
         counts, amounts = _tables(tables)
         f = Fact(record.bank, kind, dates[0], dates[1], counts, amounts,
-                 _merchants((rep.get("merchants") or {}).get(heading)), record=record, source=record.kind)
+                 _merchants((rep.get("merchants") or {}).get(heading)), record=record, source=record.kind,
+                 applied=frozenset(rep.get("followup_keys") or ()))
         if weekend is not None:
             f.weekend_known = True
             for day, per in weekend.items():
@@ -292,7 +294,8 @@ def with_followup(facts: list, items: list, decisions: dict) -> list:
     moved = moved_items(facts, items, decisions)
     out = []
     for f in facts:
-        inside = lambda i: f.start <= i["paid_on"] <= f.end
+        # 02/12/2026: an item whose decision the report already counts is not added again
+        inside = lambda i: f.start <= i["paid_on"] <= f.end and i["key"] not in f.applied
         here = [i for i in later if i["bank"] == f.bank and inside(i) and i["key"] not in moved]
         gone = [i for i in failed if i["bank"] == f.bank and inside(i)]
         leave = [i for i in later if i["bank"] == f.bank and inside(i) and i["key"] in moved]
