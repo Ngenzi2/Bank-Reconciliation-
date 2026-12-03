@@ -43,9 +43,10 @@ class Picked:
     errors: list = field(default_factory=list)       # downloads that failed (plain words)
 
 
-def candidates(files: list) -> list:
-    """The Drive files to consider: the "IREMBO PAY" exports (any case), not the folders' other files."""
-    return [f for f in files if f.name.strip().upper().startswith(PREFIX)]
+def candidates(files: list, prefix: str = PREFIX) -> list:
+    """The Drive files to consider: those whose name starts with the bank's prefix (any case; Ecobank: "IREMBO
+    PAY"), not the folders' other files. 03/12/2026: no prefix (BPR, BK) = every file of the bank's types."""
+    return [f for f in files if f.name.strip().upper().startswith(prefix.upper())]
 
 
 def _load(path: Path) -> dict:
@@ -108,7 +109,7 @@ def pick(client, folder_id: str, bank, start, end, cache_path: Path, done=None, 
     done(n, total): called after each download. fresh: list the folder again (not the kept list)."""
     bank = engine.get_bank(bank)
     start, end = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
-    files = candidates(_listing(client, folder_id, bank.FILE_TYPES, fresh))
+    files = candidates(_listing(client, folder_id, bank.FILE_TYPES, fresh), engine.option(bank, "DRIVE_PREFIX", ""))
     known = _load(cache_path)
     out = Picked(considered=len(files))
     # a file not seen yet (or changed on Drive) must be opened to learn its days; a known one only if it covers
@@ -194,19 +195,30 @@ def pick(client, folder_id: str, bank, start, end, cache_path: Path, done=None, 
 JOBS: dict = {}
 
 
-def start_job(key, connect, folder_id: str, bank, start, end, cache_path: Path, fresh: bool = False) -> dict:
+def start_job(key, connect, folder_id: str, bank, start, end, cache_path: Path, fresh: bool = False,
+              before=None) -> dict:
     """The job reading the statements for `key` (started now if there is none). connect(): a Drive client of the
-    job's own (one connection cannot serve two threads). Returns {"done", "i", "n", "result", "error"}."""
+    job's own (one connection cannot serve two threads). before(client): done first (03/12/2026: BPR / BK, the new
+    files filed by month); its answer is kept in "before", a problem in "before_error" (the reading goes on).
+    Returns {"done", "i", "n", "result", "error", "before", "before_error"}."""
     job = JOBS.get(key)
     if job is not None:
         return job
-    job = {"done": False, "i": 0, "n": 0, "result": None, "error": None}
+    job = {"done": False, "i": 0, "n": 0, "result": None, "error": None, "before": None, "before_error": None}
     JOBS[key] = job
 
     def run():
         try:
-            job["result"] = pick(connect(), folder_id, bank, start, end, cache_path,
-                                 done=lambda i, n: job.update(i=i, n=n), fresh=fresh)
+            client = connect()
+            again = fresh
+            if before is not None:
+                try:
+                    job["before"] = before(client)
+                    again = again or bool(getattr(job["before"], "moved", None))   # files moved: list again
+                except Exception as err:
+                    job["before_error"] = str(err)
+            job["result"] = pick(client, folder_id, bank, start, end, cache_path,
+                                 done=lambda i, n: job.update(i=i, n=n), fresh=again)
         except Exception as err:                  # a Drive problem: said in the card
             job["error"] = str(err)
         finally:

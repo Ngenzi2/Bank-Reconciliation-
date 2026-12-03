@@ -98,7 +98,8 @@ from integrations import google_drive
 from integrations.google_drive import DriveClient, DriveError
 from integrations import irembopay_checkout, slack
 from services import (app_settings, cards, dashboard, dashboard_view, drive_statements, facts_cache, folder_picker,
-                      friendly, followup, pay_files, read_cache, report_history, report_summary, slack_message)
+                      friendly, followup, pay_files, read_cache, report_history, report_summary, slack_message,
+                      sort_statements)
 from services.session_files import SessionFolder
 
 
@@ -1806,8 +1807,8 @@ def irembopay_from_drive(pay_types):
 
 
 def statements_from_drive(end):
-    """Step 2, bank statements from Google Drive (Ecobank, 26/10/2026): no list - the app reads the IREMBO PAY files
-    of the bank's Drive folder itself and adds those whose days (read inside each file) fall from the period's first
+    """Step 2, bank statements from Google Drive (Ecobank, 26/10/2026; BPR and BK, 03/12/2026): no list - the app
+    reads the statements of the bank's Drive folder itself and adds those whose days (read inside each file) fall from the period's first
     day to `end`. Done once per period; "Read again" does it again. Returns [(name, content, "bank")] of the files not
     added yet; they are then read and checked exactly like uploaded ones (in memory only)."""
     client, problem = drive_client()
@@ -1825,11 +1826,18 @@ def statements_from_drive(end):
     key = (bank.CODE, period.label, f"{end:%Y-%m-%d}", folder)
     new = []
     if state.get("drive_stmt_key") != key:
+        # 03/12/2026: BPR / BK - the new files of the folder are first filed by month (services/sort_statements.py),
+        # by the service account the team shared on those folders only; no key set = nothing is moved
+        robot_key = config.load().sorter_credentials_file
+        before = None
+        if engine.option(bank, "DRIVE_SORT", False) and robot_key:
+            before = lambda client: sort_statements.sort(DriveClient.connect_service_account(robot_key), client,
+                                                         folder, bank)
         # 27/10/2026: read in the background - the page is drawn at once and stays usable (e.g. another bank can be
         # chosen straight away); this card shows the loader, the files come when the reading is done
         job = drive_statements.start_job(key, lambda: DriveClient.connect(config.load()), folder, bank, period.start,
                                          end, BASE_DIR / "output" / ".drive_statements.pkl",
-                                         fresh=bool(state.pop("drive_stmt_fresh", False)))
+                                         fresh=bool(state.pop("drive_stmt_fresh", False)), before=before)
         if not job["done"]:
             title = f"Reading the {bank.NAME} statements on Google Drive…"
 
@@ -1846,15 +1854,27 @@ def statements_from_drive(end):
             return []
         got = job["result"]
         state.drive_stmt_key, state.drive_stmt_info = key, got
+        state.drive_stmt_sorted = (job["before"], job["before_error"])
         new = [(name, content, "bank") for name, content in got.files
                if engine.file_digest(content) not in state.files and engine.file_digest(content) not in state.unopened]
     got = state.drive_stmt_info
+    filed, filing_error = state.get("drive_stmt_sorted") or (None, None)
+    if filed and filed.moved:
+        panel(f"{len(filed.moved)} new statement{'s' if len(filed.moved) != 1 else ''} filed by month",
+              "<br>".join(f"{_esc(old)} → {_esc(new_path)}" for old, new_path in filed.moved[:10]))
+    if filed and filed.left:
+        panel("Left in the folder (not filed)",
+              "<br>".join(f"{_esc(n)}: {_esc(why)}" for n, why in filed.left[:10]))
+    if filing_error:
+        panel("New statements were not filed by month", _esc(filing_error))
     # 26/10/2026: no block with the number of statements (the files added are listed below); only a problem shows
     if got.errors:
         panel("Some files could not be downloaded", _esc("; ".join(got.errors[:3])))
     elif not got.files:
+        what = f"{engine.option(bank, 'DRIVE_PREFIX', '')} files" if engine.option(bank, "DRIVE_PREFIX", "") \
+            else "statements"
         panel("No statement for this period",
-              f"None of the {got.considered} IREMBO PAY files of the folder has a day from {period.start:%d/%m} to "
+              f"None of the {got.considered} {what} of the folder has a day from {period.start:%d/%m} to "
               f"{end:%d/%m/%Y}.")
     return new
 

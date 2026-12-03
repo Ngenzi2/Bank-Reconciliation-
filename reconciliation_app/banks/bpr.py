@@ -68,6 +68,10 @@ PROVIDER_ALIASES = ["BPR"]
 PROVIDERS = {PROVIDER, *PROVIDER_ALIASES}
 CURRENCIES = ["RWF", "USD"]               # taken from IremboPay (the statement has no currency)
 FILE_TYPES = ["xlsx", "xls"]
+# 03/12/2026: the statements can be read from this Drive folder (one folder per month); a new file put in the
+# folder itself is filed in its month first (DRIVE_SORT, services/sort_statements.py)
+DRIVE_STATEMENTS = "bpr_statements_folder_id"
+DRIVE_SORT = True
 STATEMENT_SHEET = "BPR statement"
 # 16/11/2026 (like BK): every credit with its IremboPay payment is in "Matched details"; "Payment details" holds
 # the IremboPay payment file's own rows of the period

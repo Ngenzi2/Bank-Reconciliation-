@@ -1,0 +1,168 @@
+"""New BPR / BK statements filed by month on Drive (03/12/2026): only the files directly in the bank's folder, moved
+into a month folder inside it, by the days inside each file; renamed, never deleted or changed; a file that cannot
+be read stays where it is."""
+import time
+
+import pandas as pd
+
+import engine
+from integrations.google_drive import FOLDER_MIME, DriveFile
+from services import drive_statements as ds
+from services import sort_statements as ss
+
+BPR = "bpr-folder"
+
+
+class FakeDrive:
+    """One Drive: {id: DriveFile}; the content of a file is the days inside it ("2026-11-17" or "first|last")."""
+
+    def __init__(self):
+        self.items, self.content, self.moves, self.made = {}, {}, [], []
+
+    def add(self, id_, name, parent, content="", folder=False):
+        self.items[id_] = DriveFile(id_, name, FOLDER_MIME if folder else "", parent=parent)
+        self.content[id_] = content
+
+    def list_children(self, folder_id, folders_only=False, name=None):
+        return [f for f in self.items.values() if f.parent == folder_id]
+
+    def download(self, file_id, mime="", http=None):
+        return self.content[file_id].encode()
+
+    def find_or_create_folder(self, parent_id, name):
+        for f in self.items.values():
+            if f.parent == parent_id and f.name == name and f.mime == FOLDER_MIME:
+                return f.id
+        self.made.append(name)
+        self.add(f"folder-{name}", name, parent_id, folder=True)
+        return f"folder-{name}"
+
+    def move(self, file_id, from_id, to_id, name, note):
+        f = self.items[file_id]
+        assert f.parent == from_id
+        self.moves.append((file_id, from_id, to_id, name, note))
+        self.items[file_id] = DriveFile(file_id, name, f.mime, parent=to_id)
+        return self.items[file_id]
+
+    def trash(self, *args, **kwargs):
+        raise AssertionError("sorting must never delete a file")
+
+    def upload(self, *args, **kwargs):
+        raise AssertionError("sorting must never write a file's content")
+
+
+def fake_read(name, content, bank=None):
+    text = content.decode()
+    if text == "bad":
+        raise engine.ReconError(f"{name}: the balances do not add up")
+    first, last = (pd.Timestamp(d) for d in (text.split("|") * 2)[:2])
+    currency = "USD" if getattr(bank, "CODE", bank) == "BK" and "usd" in name.lower() else ""
+    account = {"balances": {"account": "100081756467"}} if getattr(bank, "CODE", bank) == "BK" else {}
+    return engine.UploadedFile(name, "bank", engine.file_digest(content), pd.DataFrame(), currency, first, last, 1,
+                               **account)
+
+
+def folder_of(drive, file_id):
+    return drive.items[drive.items[file_id].parent].name
+
+
+def test_new_files_go_to_the_month_of_the_days_inside(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    drive = FakeDrive()
+    drive.add("a", "novemmber 25 rwf.xlsx", BPR, "2026-11-25")
+    drive.add("b", "november 30th.xlsx", BPR, "2026-11-30")             # arrived in December: still November
+    drive.add("c", "nov 27 to 29th.xlsx", BPR, "2026-11-27|2026-11-29")
+    drive.add("d", "oct 12 usd.xlsx", BPR, "2026-10-12")
+    got = ss.sort(drive, drive, BPR, "BPR", today="2026-12-03")
+    assert sorted(new for _, new in got.moved) == [
+        "November 2026 / BPR 2026-11-25 RWF.xlsx", "November 2026 / BPR 2026-11-27 to 2026-11-29 RWF.xlsx",
+        "November 2026 / BPR 2026-11-30 RWF.xlsx", "October 2026 / BPR 2026-10-12 USD.xlsx"]
+    assert folder_of(drive, "b") == "November 2026" and got.left == []
+    assert all(note.endswith(f"Original name: {drive_name}") for (_, _, _, _, note), drive_name in
+               zip(drive.moves, ["novemmber 25 rwf.xlsx", "november 30th.xlsx", "nov 27 to 29th.xlsx",
+                                 "oct 12 usd.xlsx"]))
+
+
+def test_only_files_directly_in_the_bank_folder_are_moved(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    drive = FakeDrive()
+    drive.add("m", "November 2026", BPR, folder=True)
+    drive.add("old", "BPR 2026-11-17 RWF.xls", "m", "2026-11-17")       # already filed
+    drive.add("other", "statement.xlsx", "elsewhere", "2026-11-18")      # another folder
+    drive.add("new", "November 18.xls", BPR, "2026-11-18")
+    got = ss.sort(drive, drive, BPR, "BPR")
+    assert [m[0] for m in drive.moves] == ["new"]
+    assert drive.items["old"].name == "BPR 2026-11-17 RWF.xls" and drive.items["other"].parent == "elsewhere"
+    assert drive.moves[0][1:3] == (BPR, "m") and got.moved == [("November 18.xls", "November 2026 / BPR 2026-11-18 RWF.xls")]
+    assert drive.made == []                                               # the month folder was there already
+
+
+def test_a_file_that_cannot_be_read_stays_where_it_is(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    drive = FakeDrive()
+    drive.add("bad", "november 4 rwf.xlsx", BPR, "bad")
+    drive.add("txt", "delete.txt", BPR, "2026-12-03")
+    got = ss.sort(drive, drive, BPR, "BPR")
+    assert drive.moves == [] and drive.items["bad"].parent == BPR and drive.items["txt"].parent == BPR
+    assert [n for n, _ in got.left] == ["november 4 rwf.xlsx", "delete.txt"]
+    assert "balances do not add up" in got.left[0][1]
+
+
+def test_a_name_already_taken_gets_a_number(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    drive = FakeDrive()
+    drive.add("m", "November 2026", BPR, folder=True)
+    drive.add("old", "BPR 2026-11-17 RWF.xlsx", "m", "2026-11-17")
+    drive.add("new", "November 17 again.xlsx", BPR, "2026-11-17")
+    ss.sort(drive, drive, BPR, "BPR")
+    assert drive.items["new"].name == "BPR 2026-11-17 RWF (2).xlsx" and drive.items["old"].name == "BPR 2026-11-17 RWF.xlsx"
+
+
+def test_bk_takes_the_currency_of_the_file(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    drive = FakeDrive()
+    drive.add("u", "export usd.csv", "bk-folder", "2026-11-03")
+    ss.sort(drive, drive, "bk-folder", "BK")
+    assert drive.items["u"].name == "BK 2026-11-03 USD 100081756467.csv" and folder_of(drive, "u") == "November 2026"
+
+
+def test_a_file_over_two_months_goes_where_most_of_its_days_are():
+    assert ss.month_of("2026-07-28", "2026-08-31") == "August 2026"       # BK's August statement
+    assert ss.month_of("2026-09-22", "2026-10-13") == "October 2026"
+    assert ss.month_of("2026-07-30", "2026-08-02") == "July 2026"         # 2 days each: the first month
+    assert ss.month_of("2026-11-17", "2026-11-17") == "November 2026"
+
+
+def test_ecobank_keeps_its_irembo_pay_files_only_bpr_takes_every_file():
+    files = [DriveFile("1", "IREMBO PAY2026-11-03.xlsx"), DriveFile("2", "IREMBO_TACCT_TRANS.xlsx"),
+             DriveFile("3", "BPR 2026-11-03 RWF.xlsx")]
+    assert [f.id for f in ds.candidates(files, engine.option("ECO", "DRIVE_PREFIX", ""))] == ["1"]
+    assert [f.id for f in ds.candidates(files, engine.option("BPR", "DRIVE_PREFIX", ""))] == ["1", "2", "3"]
+
+
+def test_filing_runs_before_the_reading_and_a_problem_does_not_stop_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    ds._CONTENT.clear(); ds._LISTING.clear(); ds.JOBS.clear()
+
+    class Listing(FakeDrive):
+        def list_files(self, folder_id, extensions=(), depth=3):
+            return [f for f in self.items.values() if f.mime != FOLDER_MIME]
+
+        def thread_http(self, timeout=None):
+            return None
+
+    drive = Listing()
+    drive.add("new", "November 18.xls", BPR, "2026-11-18")
+    job = ds.start_job(("BPR", "w"), lambda: drive, BPR, "BPR", "2026-11-16", "2026-11-22", tmp_path / "c.pkl",
+                       before=lambda client: ss.sort(client, client, BPR, "BPR"))
+    while not job["done"]:
+        time.sleep(0.01)
+    assert job["before"].moved and [n for n, _ in job["result"].files] == ["BPR 2026-11-18 RWF.xls"]
+
+    def broken(client):
+        raise RuntimeError("the key file could not be used")
+    job = ds.start_job(("BPR", "x"), lambda: drive, BPR, "BPR", "2026-11-16", "2026-11-22", tmp_path / "c.pkl",
+                       before=broken)
+    while not job["done"]:
+        time.sleep(0.01)
+    assert job["before_error"] == "the key file could not be used" and len(job["result"].files) == 1

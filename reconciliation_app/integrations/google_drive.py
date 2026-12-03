@@ -253,7 +253,13 @@ class DriveClient:
         """Signed in the configured way (config.DriveSettings.auth): OAuth (default) or the service account."""
         if settings.is_oauth:
             return cls(_build(load_oauth_credentials(settings)), mode="oauth")
-        path = settings.credentials_file
+        return cls.connect_service_account(settings.credentials_file)
+
+    @classmethod
+    def connect_service_account(cls, path) -> "DriveClient":
+        """Signed in as the service account of the key file `path`. It only sees the folders shared with it
+        (03/12/2026: the account that files the BPR / BK statements by month, services/sort_statements.py)."""
+        path = Path(path)
         if not path.is_file():
             raise DriveError(f"No credentials file at {path}.")
         try:
@@ -506,6 +512,17 @@ class DriveClient:
                                                      **SHARED), f"move {what} to the bin", http)
         if not (done or {}).get("trashed"):
             raise DriveError(f"Google Drive did not move {what} to the bin.")
+
+    def move(self, file_id: str, from_id: str, to_id: str, name: str, note: str) -> DriveFile:
+        """03/12/2026: move a file from one folder to another, with a new name and a note in its description. The
+        content is not touched."""
+        done = self._run(self.service.files().update(fileId=file_id, addParents=to_id, removeParents=from_id,
+                                                      body={"name": name, "description": note},
+                                                      fields=FILE_FIELDS, **SHARED), f"move {name}")
+        moved = DriveFile.from_api(done or {"id": ""})
+        if moved.parent != to_id:
+            raise DriveError(f"{name}: Google Drive did not confirm the move.")
+        return moved
 
     def upload(self, parent_id: str, name: str, data: bytes, mime: str, replace_id: str | None = None,
                http=None) -> DriveFile:

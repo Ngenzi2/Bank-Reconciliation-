@@ -143,6 +143,29 @@ own **My Drive → Bank Reconciliation** folders. A service account can be used 
 folders with the service account's e-mail. A service account has no storage of its own, so it **cannot save reports
 in a My Drive folder** (only in a Shared Drive, as *Content manager*); it can still read the IremboPay folder.
 
+### BPR and BK statements on Drive
+
+The BPR and BK statements are copied from the shared OneDrive folders (BPR-Irembo, BK-Irembo) to
+**Bank Reconciliation → Bank Statements → BPR / BK** by two Power Automate flows (one per bank: "When a file is
+created", only files, then Google Drive "Create file"). In the app, BPR and BK then have the same
+**Google Drive / This computer** choice as Ecobank.
+
+Inside each folder the statements are kept by month, named from the days inside them, e.g.
+`BPR / November 2026 / BPR 2026-11-17 RWF.xls` or `BK / November 2026 / BK 2026-11-01 RWF 100081756273.csv`.
+A new file the flow drops in the bank folder is filed this way by a service account that is shared **only** on the
+BPR and BK folders (Editor), so it cannot see anything else on Drive. It moves and renames, never deletes; a file it
+cannot read stays where it is.
+
+On the computer that does the filing:
+1. In `drive_settings.toml`: `bpr_statements_folder_id`, `bk_statements_folder_id` and `sorter_credentials_file` (the
+   path to that service account's JSON key, kept outside the project).
+2. The files are filed when someone opens BPR or BK from Google Drive in the app. To file them as they arrive, run
+   `python reconciliation_app/file_statements.py` every 30 minutes (Windows: Task Scheduler, a task with the action
+   `pythonw.exe "<project>\reconciliation_app\file_statements.py"`). What it moved is written to
+   `output/file_statements.log`.
+
+Old BPR statements (.xls) need the `xlrd` package (installed by *Setup (run once)*).
+
 ## Developer notes
 
 The main logic is split across the application files:

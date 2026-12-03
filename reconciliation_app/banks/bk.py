@@ -91,6 +91,8 @@ PROVIDERS = {PROVIDER}
 TRANSFER_CHANNEL = "BANK_TRANSFER_BK"    # fix 4: a BK bank transfer, whatever the provider IremboPay recorded
 CURRENCIES = ["RWF", "USD", "EUR", "GBP"]
 FILE_TYPES = ["csv", "xlsx", "xls"]
+DRIVE_STATEMENTS = "bk_statements_folder_id"     # 03/12/2026: like BPR (bpr.py)
+DRIVE_SORT = True
 STATEMENT_SHEET = "BK statement"
 
 # the 5 Irembo collection accounts and their currency (the only accounts reconciled; 03/11/2026)
