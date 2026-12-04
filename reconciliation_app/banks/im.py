@@ -36,6 +36,9 @@ FULL_NAME = "I&M Bank"            # e.g. "I&M Bank Reconciliation"
 PROVIDER = "I_M"                  # payment_provider of this bank in the IremboPay payment file
 CURRENCIES = ["RWF", "USD"]       # one statement per currency
 FILE_TYPES = ["xls", "xlsx"]      # statement files accepted in the upload box
+# 04/12/2026: step 2 can read the statements from this Drive folder (RWF / 2026-11 / IM_RWF_2026-11-02.xls); the
+# files are already filed there, so nothing is moved
+DRIVE_STATEMENTS = "im_statements_folder_id"
 STATEMENT_SHEET = "I&M statement" # name of the statement sheet in the report
 # 16/11/2026 (like BK): every credit with its IremboPay payment is in "Matched details"; "Payment details" holds
 # the IremboPay payment file's own rows of the period

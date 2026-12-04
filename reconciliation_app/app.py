@@ -4626,8 +4626,10 @@ if state.step == 1 and not state.get("no_tx_preview") and STEP1_UPLOAD:     # â‘
         bank_src, from_drive_bank = "This computer", []
         if engine.option(bank, "DRIVE_STATEMENTS", ""):            # Ecobank: Google Drive or this computer
             if state.get("bank_source_of") != bank.CODE:            # Google Drive first when it is set up
-                state.bank_source = ("Google Drive" if drive_client()[0] is not None
-                                     and getattr(config.load(), bank.DRIVE_STATEMENTS, "") else "This computer")
+                # 04/12/2026: Ecobank, BPR, BK and I&M open on Drive whenever their folder is set (not signed in
+                # yet: the card says so)
+                state.bank_source = ("Google Drive" if getattr(config.load(), bank.DRIVE_STATEMENTS, "")
+                                     else "This computer")
                 state.bank_source_of = bank.CODE
             with st.container(horizontal=True, vertical_alignment="center", gap="small", key="bank_src_row"):
                 bank_src = st.segmented_control("Bank statements from", ["Google Drive", "This computer"],

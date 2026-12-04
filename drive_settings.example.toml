@@ -26,6 +26,7 @@ irembopay_folder_id = ""
 ecobank_statements_folder_id = ""   # the Ecobank "Statements" folder: step 2 reads the IREMBO PAY files from it
 bpr_statements_folder_id = ""       # Bank Reconciliation/Bank Statements/BPR (one folder per month inside)
 bk_statements_folder_id = ""        # Bank Reconciliation/Bank Statements/BK
+im_statements_folder_id = ""        # Bank Reconciliation/Bank Statements/I&M (RWF and USD folders, by month inside)
 # key of the service account that files new BPR / BK statements by month. Share ONLY the BPR and BK folders with it
 # (Editor). Empty = new statements stay where they arrive (they are still read).
 sorter_credentials_file = ""

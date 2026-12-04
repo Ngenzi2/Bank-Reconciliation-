@@ -25,6 +25,7 @@ Each setting is taken from (first found):
     ecobank_statements_folder_id  BANK_RECON_ECOBANK_FOLDER_ID (none) the Ecobank "Statements" folder (IREMBO PAY files)
     bpr_statements_folder_id  BANK_RECON_BPR_FOLDER_ID         (none) the BPR statements folder (one folder per month)
     bk_statements_folder_id   BANK_RECON_BK_FOLDER_ID          (none) the BK statements folder (one folder per month)
+    im_statements_folder_id   BANK_RECON_IM_FOLDER_ID          (none) the I&M statements folder (currency / month)
     sorter_credentials_file   BANK_RECON_SORTER_CREDENTIALS    (none) key of the service account that files new BPR / BK
                                                                statements by month (shared on those two folders only)
 """
@@ -51,6 +52,7 @@ ENV = {"auth": "BANK_RECON_AUTH",
        "ecobank_statements_folder_id": "BANK_RECON_ECOBANK_FOLDER_ID",
        "bpr_statements_folder_id": "BANK_RECON_BPR_FOLDER_ID",
        "bk_statements_folder_id": "BANK_RECON_BK_FOLDER_ID",
+       "im_statements_folder_id": "BANK_RECON_IM_FOLDER_ID",
        "sorter_credentials_file": "BANK_RECON_SORTER_CREDENTIALS"}
 
 
@@ -62,6 +64,7 @@ class DriveSettings:
     ecobank_statements_folder_id: str = ""           # step 2: the Ecobank statements are read from there
     bpr_statements_folder_id: str = ""               # 03/12/2026: the same for BPR and BK
     bk_statements_folder_id: str = ""
+    im_statements_folder_id: str = ""                # 04/12/2026: I&M (already filed as RWF / 2026-11 / ...)
     sorter_credentials_file: str = ""                # 03/12/2026: empty = new statements are not filed by month
     error: str = ""                                  # drive_settings.toml could not be read
     auth: str = "oauth"
@@ -109,6 +112,7 @@ def load(settings_file: Path = SETTINGS_FILE, env=None) -> DriveSettings:
                          ecobank_statements_folder_id=get("ecobank_statements_folder_id"),
                          bpr_statements_folder_id=get("bpr_statements_folder_id"),
                          bk_statements_folder_id=get("bk_statements_folder_id"),
+                         im_statements_folder_id=get("im_statements_folder_id"),
                          sorter_credentials_file=get("sorter_credentials_file"), error=error,
                          auth=get("auth", "oauth").lower(),
                          oauth_client_file=path("oauth_client_file", DEFAULT_OAUTH_CLIENT),

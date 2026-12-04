@@ -5,6 +5,7 @@ import time
 
 import pandas as pd
 
+import config
 import engine
 from integrations.google_drive import FOLDER_MIME, DriveFile
 from services import drive_statements as ds
@@ -75,9 +76,9 @@ def test_new_files_go_to_the_month_of_the_days_inside(monkeypatch):
     drive.add("d", "oct 12 usd.xlsx", BPR, "2026-10-12")
     got = ss.sort(drive, drive, BPR, "BPR", today="2026-12-03")
     assert sorted(new for _, new in got.moved) == [
-        "November 2026 / BPR 2026-11-25 RWF.xlsx", "November 2026 / BPR 2026-11-27 to 2026-11-29 RWF.xlsx",
-        "November 2026 / BPR 2026-11-30 RWF.xlsx", "October 2026 / BPR 2026-10-12 USD.xlsx"]
-    assert folder_of(drive, "b") == "November 2026" and got.left == []
+        "2026-10 / BPR_USD_2026-10-12.xlsx", "2026-11 / BPR_RWF_2026-11-25.xlsx",
+        "2026-11 / BPR_RWF_2026-11-27_to_2026-11-29.xlsx", "2026-11 / BPR_RWF_2026-11-30.xlsx"]
+    assert folder_of(drive, "b") == "2026-11" and got.left == []
     assert all(note.endswith(f"Original name: {drive_name}") for (_, _, _, _, note), drive_name in
                zip(drive.moves, ["novemmber 25 rwf.xlsx", "november 30th.xlsx", "nov 27 to 29th.xlsx",
                                  "oct 12 usd.xlsx"]))
@@ -86,14 +87,14 @@ def test_new_files_go_to_the_month_of_the_days_inside(monkeypatch):
 def test_only_files_directly_in_the_bank_folder_are_moved(monkeypatch):
     monkeypatch.setattr(engine, "read_bank_file", fake_read)
     drive = FakeDrive()
-    drive.add("m", "November 2026", BPR, folder=True)
-    drive.add("old", "BPR 2026-11-17 RWF.xls", "m", "2026-11-17")       # already filed
+    drive.add("m", "2026-11", BPR, folder=True)
+    drive.add("old", "BPR_RWF_2026-11-17.xls", "m", "2026-11-17")       # already filed
     drive.add("other", "statement.xlsx", "elsewhere", "2026-11-18")      # another folder
     drive.add("new", "November 18.xls", BPR, "2026-11-18")
     got = ss.sort(drive, drive, BPR, "BPR")
     assert [m[0] for m in drive.moves] == ["new"]
-    assert drive.items["old"].name == "BPR 2026-11-17 RWF.xls" and drive.items["other"].parent == "elsewhere"
-    assert drive.moves[0][1:3] == (BPR, "m") and got.moved == [("November 18.xls", "November 2026 / BPR 2026-11-18 RWF.xls")]
+    assert drive.items["old"].name == "BPR_RWF_2026-11-17.xls" and drive.items["other"].parent == "elsewhere"
+    assert drive.moves[0][1:3] == (BPR, "m") and got.moved == [("November 18.xls", "2026-11 / BPR_RWF_2026-11-18.xls")]
     assert drive.made == []                                               # the month folder was there already
 
 
@@ -111,11 +112,11 @@ def test_a_file_that_cannot_be_read_stays_where_it_is(monkeypatch):
 def test_a_name_already_taken_gets_a_number(monkeypatch):
     monkeypatch.setattr(engine, "read_bank_file", fake_read)
     drive = FakeDrive()
-    drive.add("m", "November 2026", BPR, folder=True)
-    drive.add("old", "BPR 2026-11-17 RWF.xlsx", "m", "2026-11-17")
+    drive.add("m", "2026-11", BPR, folder=True)
+    drive.add("old", "BPR_RWF_2026-11-17.xlsx", "m", "2026-11-17")
     drive.add("new", "November 17 again.xlsx", BPR, "2026-11-17")
     ss.sort(drive, drive, BPR, "BPR")
-    assert drive.items["new"].name == "BPR 2026-11-17 RWF (2).xlsx" and drive.items["old"].name == "BPR 2026-11-17 RWF.xlsx"
+    assert drive.items["new"].name == "BPR_RWF_2026-11-17 (2).xlsx" and drive.items["old"].name == "BPR_RWF_2026-11-17.xlsx"
 
 
 def test_bk_takes_the_currency_of_the_file(monkeypatch):
@@ -123,19 +124,19 @@ def test_bk_takes_the_currency_of_the_file(monkeypatch):
     drive = FakeDrive()
     drive.add("u", "export usd.csv", "bk-folder", "2026-11-03")
     ss.sort(drive, drive, "bk-folder", "BK")
-    assert drive.items["u"].name == "BK 2026-11-03 USD 100081756467.csv" and folder_of(drive, "u") == "November 2026"
+    assert drive.items["u"].name == "BK_USD_2026-11-03_100081756467.csv" and folder_of(drive, "u") == "2026-11"
 
 
 def test_a_file_over_two_months_goes_where_most_of_its_days_are():
-    assert ss.month_of("2026-07-28", "2026-08-31") == "August 2026"       # BK's August statement
-    assert ss.month_of("2026-09-22", "2026-10-13") == "October 2026"
-    assert ss.month_of("2026-07-30", "2026-08-02") == "July 2026"         # 2 days each: the first month
-    assert ss.month_of("2026-11-17", "2026-11-17") == "November 2026"
+    assert ss.month_of("2026-07-28", "2026-08-31") == "2026-08"       # BK's August statement
+    assert ss.month_of("2026-09-22", "2026-10-13") == "2026-10"
+    assert ss.month_of("2026-07-30", "2026-08-02") == "2026-07"         # 2 days each: the first month
+    assert ss.month_of("2026-11-17", "2026-11-17") == "2026-11"
 
 
 def test_ecobank_keeps_its_irembo_pay_files_only_bpr_takes_every_file():
     files = [DriveFile("1", "IREMBO PAY2026-11-03.xlsx"), DriveFile("2", "IREMBO_TACCT_TRANS.xlsx"),
-             DriveFile("3", "BPR 2026-11-03 RWF.xlsx")]
+             DriveFile("3", "BPR_RWF_2026-11-03.xlsx")]
     assert [f.id for f in ds.candidates(files, engine.option("ECO", "DRIVE_PREFIX", ""))] == ["1"]
     assert [f.id for f in ds.candidates(files, engine.option("BPR", "DRIVE_PREFIX", ""))] == ["1", "2", "3"]
 
@@ -157,7 +158,7 @@ def test_filing_runs_before_the_reading_and_a_problem_does_not_stop_it(tmp_path,
                        before=lambda client: ss.sort(client, client, BPR, "BPR"))
     while not job["done"]:
         time.sleep(0.01)
-    assert job["before"].moved and [n for n, _ in job["result"].files] == ["BPR 2026-11-18 RWF.xls"]
+    assert job["before"].moved and [n for n, _ in job["result"].files] == ["BPR_RWF_2026-11-18.xls"]
 
     def broken(client):
         raise RuntimeError("the key file could not be used")
@@ -166,3 +167,9 @@ def test_filing_runs_before_the_reading_and_a_problem_does_not_stop_it(tmp_path,
     while not job["done"]:
         time.sleep(0.01)
     assert job["before_error"] == "the key file could not be used" and len(job["result"].files) == 1
+
+
+def test_im_is_read_from_drive_but_never_filed():
+    assert engine.option("IM", "DRIVE_STATEMENTS", "") == "im_statements_folder_id"
+    assert not engine.option("IM", "DRIVE_SORT", False) and engine.option("BPR", "DRIVE_SORT", False)
+    assert "im_statements_folder_id" in config.DriveSettings.__dataclass_fields__

@@ -3,11 +3,12 @@ NEW STATEMENTS FILED BY MONTH ON GOOGLE DRIVE (BPR, BK, 03/12/2026)
 ===================================================================
 The BPR and BK statements are copied to Drive by a Power Automate flow, into the bank's folder itself. Before the
 app reads that folder, each new file is moved into the folder of its month and given a plain name, from the days
-INSIDE the file (not its name, not the day it arrived):
+INSIDE the file (not its name, not the day it arrived). 04/12/2026: named like the I&M statements and the reports'
+month folders:
 
-    BPR / November 2026 / BPR 2026-11-17 RWF.xls
-    BPR / August 2026 / BPR 2026-08-14 to 2026-08-17 RWF.xlsx
-    BK / November 2026 / BK 2026-11-01 RWF 100081756273.csv      (BK: one file per account, two RWF accounts)
+    BPR / 2026-11 / BPR_RWF_2026-11-17.xls
+    BPR / 2026-08 / BPR_RWF_2026-08-14_to_2026-08-17.xlsx
+    BK / 2026-11 / BK_RWF_2026-11-01_100081756273.csv            (BK: one file per account, two RWF accounts)
 
 A file over two months goes in the month that holds most of its days (BK's August statement starts on 28 July).
 
@@ -31,30 +32,30 @@ import pandas as pd
 import engine
 from integrations.google_drive import FOLDER_MIME, DriveError
 
-MONTH = "%B %Y"                         # "November 2026"
+MONTH = "%Y-%m"                         # "2026-11"
 
 
 @dataclass
 class Sorted:
-    moved: list = field(default_factory=list)       # [(old name, "November 2026 / BPR 2026-11-17 RWF.xls")]
+    moved: list = field(default_factory=list)       # [(old name, "2026-11 / BPR_RWF_2026-11-17.xls")]
     left: list = field(default_factory=list)        # [(name, why it stays)]
 
 
 def month_of(first, last) -> str:
-    """The month that holds most of the days from first to last (the first of them on a tie): "November 2026"."""
+    """The month that holds most of the days from first to last (the first of them on a tie): "2026-11"."""
     days = pd.date_range(pd.Timestamp(first).normalize(), pd.Timestamp(last).normalize())
     counts = days.to_period("M").value_counts(sort=False).sort_index()
     return f"{counts.idxmax().to_timestamp():{MONTH}}"
 
 
 def new_name(bank, read, old_name: str) -> str:
-    """"BPR 2026-11-17 RWF.xls": the bank, the days inside the file, its currency (BPR: "USD" in the name, as the
-    app reads it; else the file's own currency), the account when the file has one (BK) and the same extension."""
+    """"BPR_RWF_2026-11-17.xls": the bank, its currency (BPR: "USD" in the name, as the app reads it; else the
+    file's own currency), the days inside the file, the account when the file has one (BK) and the same extension."""
     first, last = (pd.Timestamp(d) for d in (read.first, read.last))
-    days = f"{first:%Y-%m-%d}" if first == last else f"{first:%Y-%m-%d} to {last:%Y-%m-%d}"
+    days = f"{first:%Y-%m-%d}" if first == last else f"{first:%Y-%m-%d}_to_{last:%Y-%m-%d}"
     currency = read.currency or ("USD" if "USD" in old_name.upper() else "RWF")
     account = (getattr(read, "balances", None) or {}).get("account")
-    return f"{bank.CODE} {days} {currency}" + (f" {account}" if account else "") + Path(old_name).suffix.lower()
+    return f"{bank.CODE}_{currency}_{days}" + (f"_{account}" if account else "") + Path(old_name).suffix.lower()
 
 
 def _free(name: str, taken: set) -> str:

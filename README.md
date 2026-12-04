@@ -151,7 +151,8 @@ created", only files, then Google Drive "Create file"). In the app, BPR and BK t
 **Google Drive / This computer** choice as Ecobank.
 
 Inside each folder the statements are kept by month, named from the days inside them, e.g.
-`BPR / November 2026 / BPR 2026-11-17 RWF.xls` or `BK / November 2026 / BK 2026-11-01 RWF 100081756273.csv`.
+`BPR / 2026-11 / BPR_RWF_2026-11-17.xls` or `BK / 2026-11 / BK_RWF_2026-11-01_100081756273.csv` (the same way as
+the I&M statements, `I&M / RWF / 2026-11 / IM_RWF_2026-11-02.xls`, and the reports' month folders).
 A new file the flow drops in the bank folder is filed this way by a service account that is shared **only** on the
 BPR and BK folders (Editor), so it cannot see anything else on Drive. It moves and renames, never deletes; a file it
 cannot read stays where it is.
@@ -165,6 +166,9 @@ On the computer that does the filing:
    `output/file_statements.log`.
 
 Old BPR statements (.xls) need the `xlrd` package (installed by *Setup (run once)*).
+
+I&M works the same way in the app: set `im_statements_folder_id` to **Bank Statements → I&M**. Its statements are
+already kept by currency and month there, so the app only reads them and moves nothing.
 
 ## Developer notes
 
