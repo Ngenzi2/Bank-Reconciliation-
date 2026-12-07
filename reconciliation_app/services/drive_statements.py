@@ -29,6 +29,7 @@ import engine
 from integrations.google_drive import DriveError
 
 PREFIX = "IREMBO PAY"
+REPLACED = "Replaced"          # 07/12/2026: BPR / BK statements sent again (services/sort_statements.py): never read
 RATE = 10                      # files downloaded per second, at most
 TIMEOUT, TRIES, HEDGE = 20, 3, 3   # a request's time limit, requests per file at most, seconds before asking again
 CACHE_VERSION = 1
@@ -46,7 +47,8 @@ class Picked:
 def candidates(files: list, prefix: str = PREFIX) -> list:
     """The Drive files to consider: those whose name starts with the bank's prefix (any case; Ecobank: "IREMBO
     PAY"), not the folders' other files. 03/12/2026: no prefix (BPR, BK) = every file of the bank's types."""
-    return [f for f in files if f.name.strip().upper().startswith(prefix.upper())]
+    return [f for f in files if f.name.strip().upper().startswith(prefix.upper())
+            and REPLACED not in [p.strip() for p in f.folder.split("/")]]
 
 
 def _load(path: Path) -> dict:
@@ -214,7 +216,7 @@ def start_job(key, connect, folder_id: str, bank, start, end, cache_path: Path, 
             if before is not None:
                 try:
                     job["before"] = before(client)
-                    again = again or bool(getattr(job["before"], "moved", None))   # files moved: list again
+                    again = again or any(getattr(job["before"], k, None) for k in ("moved", "replaced", "same"))
                 except Exception as err:
                     job["before_error"] = str(err)
             job["result"] = pick(client, folder_id, bank, start, end, cache_path,

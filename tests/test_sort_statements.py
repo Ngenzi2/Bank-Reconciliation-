@@ -20,8 +20,9 @@ class FakeDrive:
     def __init__(self):
         self.items, self.content, self.moves, self.made = {}, {}, [], []
 
-    def add(self, id_, name, parent, content="", folder=False):
-        self.items[id_] = DriveFile(id_, name, FOLDER_MIME if folder else "", parent=parent)
+    def add(self, id_, name, parent, content="", folder=False, md5="", modified=""):
+        self.items[id_] = DriveFile(id_, name, FOLDER_MIME if folder else "", modified=modified, md5=md5,
+                                    parent=parent)
         self.content[id_] = content
 
     def list_children(self, folder_id, folders_only=False, name=None):
@@ -42,7 +43,7 @@ class FakeDrive:
         f = self.items[file_id]
         assert f.parent == from_id
         self.moves.append((file_id, from_id, to_id, name, note))
-        self.items[file_id] = DriveFile(file_id, name, f.mime, parent=to_id)
+        self.items[file_id] = DriveFile(file_id, name, f.mime, modified=f.modified, md5=f.md5, parent=to_id)
         return self.items[file_id]
 
     def trash(self, *args, **kwargs):
@@ -109,14 +110,45 @@ def test_a_file_that_cannot_be_read_stays_where_it_is(monkeypatch):
     assert "balances do not add up" in got.left[0][1]
 
 
-def test_a_name_already_taken_gets_a_number(monkeypatch):
+def test_a_newer_version_takes_the_place_of_the_filed_one(monkeypatch):
     monkeypatch.setattr(engine, "read_bank_file", fake_read)
     drive = FakeDrive()
     drive.add("m", "2026-11", BPR, folder=True)
-    drive.add("old", "BPR_RWF_2026-11-17.xlsx", "m", "2026-11-17")
-    drive.add("new", "November 17 again.xlsx", BPR, "2026-11-17")
-    ss.sort(drive, drive, BPR, "BPR")
-    assert drive.items["new"].name == "BPR_RWF_2026-11-17 (2).xlsx" and drive.items["old"].name == "BPR_RWF_2026-11-17.xlsx"
+    drive.add("old", "BPR_RWF_2026-11-17.xlsx", "m", "2026-11-17", md5="aaa")
+    drive.add("new", "nov 17 more rows.xlsx", BPR, "2026-11-17", md5="bbb")
+    got = ss.sort(drive, drive, BPR, "BPR")
+    assert drive.items["new"].parent == "m" and drive.items["new"].name == "BPR_RWF_2026-11-17.xlsx"
+    assert folder_of(drive, "old") == "Replaced" and drive.items[drive.items["old"].parent].parent == "m"
+    assert got.replaced == [("nov 17 more rows.xlsx", "2026-11 / BPR_RWF_2026-11-17.xlsx")] and got.moved == []
+
+
+def test_the_same_file_sent_again_is_not_used(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    drive = FakeDrive()
+    drive.add("m", "2026-11", BPR, folder=True)
+    drive.add("old", "BPR_RWF_2026-11-17.xlsx", "m", "2026-11-17", md5="aaa")
+    drive.add("new", "nov 17.xlsx", BPR, "2026-11-17", md5="aaa")
+    got = ss.sort(drive, drive, BPR, "BPR")
+    assert drive.items["old"].parent == "m" and folder_of(drive, "new") == "Replaced"
+    assert got.same == [("nov 17.xlsx", "2026-11 / BPR_RWF_2026-11-17.xlsx")] and got.moved == got.replaced == []
+    assert len([f for f in drive.items.values() if f.parent == "m" and f.mime != FOLDER_MIME]) == 1
+
+
+def test_two_copies_at_the_same_time_the_newest_wins(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    drive = FakeDrive()
+    drive.add("late", "20261207-1040 dec 03.xlsx", BPR, "2026-12-03", md5="new", modified="2026-12-07T08:40:00Z")
+    drive.add("early", "20261207-1016 dec 03.xlsx", BPR, "2026-12-03", md5="old", modified="2026-12-07T08:16:00Z")
+    got = ss.sort(drive, drive, BPR, "BPR")
+    assert folder_of(drive, "late") == "2026-12" and folder_of(drive, "early") == "Replaced"
+    assert [n for n, _ in got.moved] == ["20261207-1016 dec 03.xlsx"] and [n for n, _ in got.replaced] == [
+        "20261207-1040 dec 03.xlsx"]
+
+
+def test_the_replaced_folder_is_never_read():
+    files = [DriveFile("1", "BPR_RWF_2026-12-03.xlsx", folder="2026-12"),
+             DriveFile("2", "BPR_RWF_2026-12-03.xlsx", folder="2026-12 / Replaced")]
+    assert [f.id for f in ds.candidates(files, "")] == ["1"]
 
 
 def test_bk_takes_the_currency_of_the_file(monkeypatch):

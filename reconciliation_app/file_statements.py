@@ -58,6 +58,8 @@ def main() -> None:
             lines.append(f"{bank}: not filed: {err}")
             continue
         lines += [f"{bank}: {old} -> {new}" for old, new in done.moved]
+        lines += [f"{bank}: {old} -> {new} (newer version; the old one is in Replaced)" for old, new in done.replaced]
+        lines += [f"{bank}: {old} sent again, the same as {new}: put in Replaced" for old, new in done.same]
         lines += [line for line in (f"{bank}: left in the folder: {n} ({why})" for n, why in done.left)
                   if line not in said]
     write(lines)

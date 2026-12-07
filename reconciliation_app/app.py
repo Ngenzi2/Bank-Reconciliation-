@@ -1862,6 +1862,10 @@ def statements_from_drive(end):
     if filed and filed.moved:
         panel(f"{len(filed.moved)} new statement{'s' if len(filed.moved) != 1 else ''} filed by month",
               "<br>".join(f"{_esc(old)} → {_esc(new_path)}" for old, new_path in filed.moved[:10]))
+    if filed and filed.replaced:
+        panel("Newer version of a statement used",
+              "<br>".join(f"{_esc(new_path)} (from {_esc(old)}); the old one is in Replaced"
+                          for old, new_path in filed.replaced[:10]))
     if filed and filed.left:
         panel("Left in the folder (not filed)",
               "<br>".join(f"{_esc(n)}: {_esc(why)}" for n, why in filed.left[:10]))

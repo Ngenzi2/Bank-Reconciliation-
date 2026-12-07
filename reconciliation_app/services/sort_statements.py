@@ -12,6 +12,12 @@ month folders:
 
 A file over two months goes in the month that holds most of its days (BK's August statement starts on 28 July).
 
+07/12/2026: a statement sent again (same bank, days, currency and account as one already filed):
+    - the same content (Drive's md5 of the file): the new copy goes to "<month> / Replaced", the filed one stays
+    - other content (rows added or changed): the new one takes the name, the old one goes to "<month> / Replaced"
+    Two copies in the folder at the same time: the newest one wins. The app never reads "Replaced"; the team empties
+    it by hand.
+
 Agreed safety rules (03/12/2026):
     - the moves are made by a service account the team shares ONLY on the BPR and BK folders: it cannot see
       anything else on Drive (sorter_credentials_file in drive_settings.toml; not set = nothing is moved)
@@ -30,7 +36,8 @@ from pathlib import Path
 import pandas as pd
 
 import engine
-from integrations.google_drive import FOLDER_MIME, DriveError
+from integrations.google_drive import FOLDER_MIME, DriveError, DriveFile
+from services.drive_statements import REPLACED
 
 MONTH = "%Y-%m"                         # "2026-11"
 
@@ -38,6 +45,8 @@ MONTH = "%Y-%m"                         # "2026-11"
 @dataclass
 class Sorted:
     moved: list = field(default_factory=list)       # [(old name, "2026-11 / BPR_RWF_2026-11-17.xls")]
+    replaced: list = field(default_factory=list)    # [(old name, filed name)] a new version took the filed one's place
+    same: list = field(default_factory=list)        # [(old name, filed name)] the same file sent again: not used
     left: list = field(default_factory=list)        # [(name, why it stays)]
 
 
@@ -74,9 +83,9 @@ def sort(robot, folders, folder_id: str, bank, today=None) -> Sorted:
     today = pd.Timestamp(today or pd.Timestamp.now()).normalize()
     out = Sorted()
     types = {f".{t}" for t in bank.FILE_TYPES}
-    loose = [f for f in robot.list_children(folder_id) if f.mime != FOLDER_MIME]
-    taken = {}                                      # month folder -> names already in it
-    for f in loose:
+    loose = sorted((f for f in robot.list_children(folder_id) if f.mime != FOLDER_MIME), key=lambda f: f.modified)
+    taken = {}                                      # month folder -> {name: file} already in it
+    for f in loose:                                 # oldest first: a newer copy replaces an older one
         if Path(f.name).suffix.lower() not in types:
             out.left.append((f.name, "not a statement file (" + (Path(f.name).suffix or "no extension") + ")"))
             continue
@@ -88,14 +97,25 @@ def sort(robot, folders, folder_id: str, bank, today=None) -> Sorted:
         month = month_of(read.first, read.last)
         month_id = folders.find_or_create_folder(folder_id, month)
         if month_id not in taken:
-            taken[month_id] = {c.name for c in robot.list_children(month_id)}
-        name = _free(new_name(bank, read, f.name), taken[month_id])
+            taken[month_id] = {c.name: c for c in robot.list_children(month_id) if c.mime != FOLDER_MIME}
+        name = new_name(bank, read, f.name)
         note = f"Filed here by the reconciliation app on {today:%d/%m/%Y}. Original name: {f.name}"
+        filed = taken[month_id].get(name)
         try:
-            robot.move(f.id, folder_id, month_id, name, note)
+            if filed is not None:
+                old_id = folders.find_or_create_folder(month_id, REPLACED)
+                kept = {c.name for c in robot.list_children(old_id)}
+                if filed.md5 and filed.md5 == f.md5:          # the same file again: the filed one stays
+                    robot.move(f.id, folder_id, old_id, _free(name, kept),
+                               f"{note}. The same file as {name}, already filed: not used.")
+                    out.same.append((f.name, f"{month} / {name}"))
+                    continue
+                robot.move(filed.id, month_id, old_id, _free(name, kept),
+                           f"Taken out on {today:%d/%m/%Y}: a newer version of this statement came ({f.name}).")
+            moved = robot.move(f.id, folder_id, month_id, name, note)
         except DriveError as err:
             out.left.append((f.name, str(err)))
             continue
-        taken[month_id].add(name)
-        out.moved.append((f.name, f"{month} / {name}"))
+        taken[month_id][name] = DriveFile(moved.id or f.id, name, f.mime, md5=f.md5, parent=month_id)
+        (out.replaced if filed is not None else out.moved).append((f.name, f"{month} / {name}"))
     return out
