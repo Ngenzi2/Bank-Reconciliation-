@@ -15,7 +15,9 @@ The BPR statement (an export of BNR.ACCOUNT_STATEMENT_BALANCE, .xlsx; one day or
     Some files have no DOC ID or no VALUE_DATE. There is no currency column.
 
 Rules
-    - Invoice = DOC ID (filled in by the team). A credit without DOC ID: first in the list the team sometimes adds on
+    - Invoice = DOC ID (filled in by the team). 07/12/2026: a DOC ID that is not an invoice number (12 digits, the
+      first one 8; e.g. "soap.org/soa") counts as none. A credit without DOC ID: first in the list the team
+      sometimes adds on
       another sheet (one invoice + its DESCRIPTION per row, e.g. "Sheet1" or "SQL"), else found in IremboPay by its BANK_REFERENCE or
       DESCRIPTION (= provider_reference) or DESCRIPTION (= invoice number) - only when IremboPay has it; otherwise:
         a bill payment (DESCRIPTION SZ... agent, 20... internet banking) or an invoice number in DESCRIPTION (a
@@ -287,10 +289,10 @@ def read_statement(content: bytes, name: str, excel_engine=None):
 
 
 def clean_statement(statement: pd.DataFrame) -> pd.DataFrame:
-    """Typed columns + the invoice number (DOC ID; blank -> none)."""
+    """Typed columns + the invoice number (DOC ID; blank or not an invoice number -> none)."""
     statement = statement.copy()
     inv = _clean_text(statement[INVOICE_COLUMN]) if INVOICE_COLUMN in statement else pd.Series("", index=statement.index)
-    statement["invoice_number"] = inv.where(inv.ne(""), None)
+    statement["invoice_number"] = inv.where(inv.str.fullmatch(r"8\d{11}"), None)
     statement["CREDIT"] = _num(statement["CREDIT"])
     statement["BOOKING_DATE"] = pd.to_datetime(statement["BOOKING_DATE"], errors="coerce", format="ISO8601")
     statement["VALUE_DATE"] = pd.to_datetime(statement["VALUE_DATE"], errors="coerce", format="ISO8601")

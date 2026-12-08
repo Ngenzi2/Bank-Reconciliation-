@@ -13,8 +13,9 @@ Reconciliation Reports), so everyone sees the same; anyone using the app can rec
     summary(...)                      open / resolved / amounts / oldest, for the page and the dashboard
     reminder_text(...)                the Slack reminder: the items open for more than N days
 
-Decisions: a pending item (paid at the bank, IremboPay still NEW) -> Received later · Refunded · Not an Irembo
-payment; a paid-twice item -> Refunded · Kept / used for another invoice · Bank error reversed. "Received later"
+Decisions: a pending item (paid at the bank, IremboPay still NEW) -> Received later · Refunded · Bill payment
+(07/12/2026, was Not an Irembo payment); a paid-twice item -> Refunded · Kept / used for another invoice · Bank error
+reversed. "Received later"
 is added to the dashboard's notified money in its "Latest" figures once someone clicks "Update the dashboard" on the
 Follow-up page (24/11/2026); a saved report is never changed. 02/12/2026: a report made AFTER the follow-up uses its
 decisions and invoices found for the payments still pending (engine.with_followup, sheet "Follow-up applied").
@@ -45,10 +46,13 @@ import engine
 
 STORE_NAME = "Follow-up decisions.json"
 NOT_BILL = "Not a bill payment?"
-DECISIONS = {"Pending": ["Received later", "Refunded", "Not an Irembo payment", "Confirmed transfer",
+DECISIONS = {"Pending": ["Received later", "Refunded", "Bill payment", "Confirmed transfer",
                          "Failed on both sides"],
              "Paid twice": ["Refunded", "Kept / used for another invoice", "Bank error reversed"],
              NOT_BILL: ["Confirmed transfer", "Bill payment"]}
+# 07/12/2026: "Not an Irembo payment" is no longer offered for a pending item (replaced by "Bill payment": IremboPay
+# money paid as a bill payment, e.g. an agent payment with an invoice IremboPay does not know); one saved before stays
+RETIRED = {"Pending": ["Not an Irembo payment"]}
 # 02/12/2026: the Comment of a decision is chosen from the channels a payment can come through; a pending payment
 # "Received later" through another bank is moved to that bank in the Dashboard's Latest figures (published)
 OTHER_CHANNELS = ["Through MoMo channel", "Through another channel"]
@@ -81,9 +85,10 @@ INVOICE_RE = re.compile(r"8\d{11}")                  # an IremboPay invoice numb
 
 SHEETS = {"Pending notification": "Pending", "Duplicate payment other channel": "Paid twice",
           "Not a bill payment (BPR)": NOT_BILL}
-CACHE_VERSION = 6                     # 2 (17/11/2026): each item keeps its IremboPay status; 3 (18/11): its channel;
+CACHE_VERSION = 7                     # 2 (17/11/2026): each item keeps its IremboPay status; 3 (18/11): its channel;
                                       # 4 (23/11): BPR, the payment type; 5 (26/11): the description, NOT_BILL items;
-                                      # 6: an invoice number in the description is the invoice
+                                      # 6: an invoice number in the description is the invoice; 7 (07/12/2026):
+                                      # BPR, a DOC ID that is not an invoice number is none
 
 
 def _text(v) -> str:
@@ -122,6 +127,8 @@ def items_from_report(path: Path, record, bank_code: str) -> list:
             types = pd.Series("", index=df.index)
         for n, r in df.iterrows():
             inv, ref = _text(r.get("invoice_number")), _text(r.get(c["reference"])) if c.get("reference") else ""
+            if bank.CODE == "BPR" and not INVOICE_RE.fullmatch(inv):     # as banks/bpr.py now reads the DOC ID
+                inv = ""
             amount = pd.to_numeric(r.get(c["amount"]), errors="coerce")
             amount = 0.0 if pd.isna(amount) else float(amount)
             paid_on = pd.to_datetime(r.get(c["payment_date"]), errors="coerce")
@@ -155,19 +162,22 @@ def with_bill_payments(items: list, decisions: dict) -> list:
 
 
 def with_found(items: list, found: dict) -> list:
-    """The items with no invoice number that got one from an uploaded file (save_found); "found" says from where."""
+    """The items with no invoice number that got one from an uploaded file (save_found); "found" says from where.
+    08/12/2026: an empty invoice = one taken back (a mistake): the item has none again."""
     out = []
     for i in items:
         f = found.get(i["key"]) if not i["invoice"] else None
+        f = f if f and f.get("invoice") else None
         out.append({**i, "invoice": f["invoice"], "found": f"{f.get('source', '')} · {f.get('by', '')} {f.get('at', '')}"}
                    if f else i)
     return out
 
 
 def no_invoice(items: list, decisions: dict, bank: str | None = None) -> list:
-    """The pending items still open with no invoice number (of one bank, or all)."""
+    """The pending items with no invoice number (of one bank, or all): still open, or decided "Bill payment" (its
+    invoice is still to find, 07/12/2026)."""
     return [i for i in items if i["type"] == "Pending" and not i["invoice"] and (bank is None or i["bank"] == bank)
-            and not decisions.get(i["key"], {}).get("decision")]
+            and decisions.get(i["key"], {}).get("decision", "") in ("", "Bill payment")]
 
 
 def to_ask(items: list, decisions: dict, bank_code: str = "BPR") -> list:

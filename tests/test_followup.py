@@ -270,3 +270,31 @@ def test_a_pending_transfer_can_be_closed_and_leaves_the_sheet_to_ask_bpr():
     dec = {"b": {"decision": "Confirmed transfer"}}
     assert [i["key"] for i in followup.to_ask(items, dec)] == ["a"]
     assert followup.summary(items, dec)["resolved"] == 1
+
+
+def test_a_pending_item_can_be_a_bill_payment_and_not_an_irembo_payment_is_no_longer_offered():
+    # 07/12/2026: an agent bill payment IremboPay does not know the invoice of is closed as "Bill payment"
+    assert "Bill payment" in followup.DECISIONS["Pending"]
+    assert "Not an Irembo payment" not in followup.DECISIONS["Pending"]
+    assert "Not an Irembo payment" in followup.RETIRED["Pending"]
+    items = [item_bpr("a", "FT1", "SZABAFTUXKJU")]
+    assert followup.summary(items, {"a": {"decision": "Bill payment"}})["resolved"] == 1
+
+
+def test_a_bill_payment_with_no_invoice_stays_in_the_no_invoice_list():
+    items = [item_bpr("a", "FT1", "SZABACUXS2UA"), item_bpr("b", "FT2", "SZABAFTUXKJU")]
+    dec = {"a": {"decision": "Bill payment"}, "b": {"decision": "Refunded"}}
+    assert [i["key"] for i in followup.no_invoice(items, dec)] == ["a"]
+    assert [i["key"] for i in followup.to_ask(items, dec)] == ["a"]
+
+
+def test_an_invoice_added_by_mistake_can_be_taken_back():
+    # 08/12/2026: the invoice saved empty (latest wins): the item has no invoice again and is back in No invoice
+    items = [item_bpr("a", "FT1", "SZABACUXS2UA")]
+    files = [("x", {"invoices": {"a": {"invoice": "886000000001", "at": "2026-12-01 10:00:00"}}}, "1"),
+             ("y", {"invoices": {"a": {"invoice": "", "source": "removed", "at": "2026-12-08 09:00:00"}}}, "2")]
+    found = followup._merged(files)["invoices"]
+    back = followup.with_found(items, found)
+    assert back[0]["invoice"] == "" and "found" not in back[0]
+    assert [i["key"] for i in followup.no_invoice(back, {})] == ["a"]
+    assert followup.with_found(items, {"a": {"invoice": "886000000001"}})[0]["invoice"] == "886000000001"

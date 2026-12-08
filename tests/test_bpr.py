@@ -484,7 +484,7 @@ def test_a_payment_received_later_is_notified_and_not_pending(tmp_path):
 
 
 def test_confirmed_transfer_and_refunded_are_notified(tmp_path):
-    for decision in ("Confirmed transfer", "Refunded"):
+    for decision in ("Confirmed transfer", "Refunded", "Bill payment"):
         n = totals(run_fu(tmp_path / decision, {"decisions": {FT3: {"decision": decision}}}))
         assert n["Overall processed payments"] == 6 and n["Overall notifications received by Irembo"] == 5
 
@@ -529,3 +529,9 @@ def test_expired_follows_what_the_checkout_says_now(tmp_path):
     assert status(res) == "Pending notification"
     assert res.sheets["Pending notification"].set_index("BANK_REFERENCE").loc["FT9", "review_comment"] in ("", None) \
         or pd.isna(res.sheets["Pending notification"].set_index("BANK_REFERENCE").loc["FT9", "review_comment"])
+
+
+def test_a_doc_id_that_is_not_an_invoice_number_counts_as_none():
+    st = pd.DataFrame({"DOC ID": ["886000000001", "soap.org/soa", "1484418703", ""]})
+    inv = bpr.clean_statement(st.assign(CREDIT=1, BOOKING_DATE="2026-09-18", VALUE_DATE="2026-09-18"))["invoice_number"]
+    assert inv[0] == "886000000001" and inv[1:].isna().all()

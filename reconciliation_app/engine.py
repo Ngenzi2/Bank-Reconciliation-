@@ -181,8 +181,8 @@ def with_extra_decisions(rows: pd.DataFrame, m: dict, window: pd.Series) -> dict
 # 02/12/2026 (team): a report made after the follow-up uses its decisions on the payments still pending, so Pending
 # only holds what is still to follow up. Received later, Confirmed transfer, Refunded -> Notified; Failed on both
 # sides, Not an Irembo payment, Received later through another bank (it counts in that bank) -> out of Processed.
-# The decisions applied are listed in the report ("Follow-up applied").
-FOLLOWUP_NOTIFIED = {"Received later", "Confirmed transfer", "Refunded"}
+# The decisions applied are listed in the report ("Follow-up applied"). 07/12/2026: Bill payment -> Notified.
+FOLLOWUP_NOTIFIED = {"Received later", "Confirmed transfer", "Refunded", "Bill payment"}
 FOLLOWUP_OUT = {"Failed on both sides", "Not an Irembo payment"}
 FOLLOWUP_SHEET = "Follow-up applied"
 

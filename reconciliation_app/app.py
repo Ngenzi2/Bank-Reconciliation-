@@ -3612,6 +3612,7 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
         options = [DASH] + (followup.DECISIONS[types_here[0]] if len(types_here) == 1 else
                             sorted({labelled(d, t) for t, v in followup.DECISIONS.items() for d in v}))
         table["Decision"] = [labelled(d, t) for d, t in zip(table["Decision"], table["Type"])]
+        options += sorted(set(table["Decision"]) - set(options) - {""})     # a decision no longer offered, saved before
         table["Decision"] = table["Decision"].replace("", DASH)
         # 02/12/2026: the Comment is chosen: the bank (or MoMo / Other) the payment was paid through; a comment typed
         # before stays a choice of its own row
@@ -3632,7 +3633,9 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
                     help="The date the bank received the payment (Ecobank: Request Date)"),
                 "Decision": st.column_config.SelectboxColumn(
                     "Decision", options=options, width="medium",
-                    help="Pending: Received later · Refunded · Not an Irembo payment · Confirmed transfer (IremboPay "
+                    help="Pending: Received later · Refunded · Bill payment (IremboPay money paid as a bill "
+                         "payment, e.g. at an agent, even if IremboPay does not know the invoice) · "
+                         "Confirmed transfer (IremboPay "
                          "money paid by bank transfer, nothing to follow up) · Failed on both sides (failed at the "
                          "bank and in IremboPay: no money received). Paid twice: Refunded · "
                          "Kept / used for another invoice · Bank error reversed. Not a bill payment? (BPR, checked in "
@@ -3659,7 +3662,9 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
                          "bank: the Dashboard's Latest figures count it in that bank"),
                 "Invoice": st.column_config.TextColumn(
                     "Invoice", help="An item with no invoice: type its invoice number (12 digits, starting with 8), "
-                                    "then Save. An invoice from the report cannot be changed"),
+                                    "then Save. An invoice added in the follow-up (Invoice found in) can be "
+                                    "corrected, or cleared to put the item back in No invoice. An invoice from "
+                                    "the report cannot be changed"),
                 "IremboPay says": st.column_config.TextColumn("IremboPay says", help="IremboPay checkout, now"),
                 "IremboPay amount": st.column_config.TextColumn(
                     "IremboPay amount", help="The invoice's amount in IremboPay's checkout, now. ⚠ = different from the "
@@ -3671,7 +3676,10 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
             # 02/12/2026: an invoice typed on a row that had none (checked: 12 digits, the first one 8)
             inv, was = str(new["Invoice"] or "").strip(), old["Invoice"]
             if inv != was:
-                if was != "(no invoice)":
+                if was != "(no invoice)" and old["Invoice found in"] and inv in ("", "(no invoice)"):
+                    # 08/12/2026: an invoice added in the follow-up, taken back (a mistake): no invoice again
+                    typed[new["_key"]] = {"invoice": "", "source": "removed"}
+                elif was != "(no invoice)" and not old["Invoice found in"]:
                     bad.append(f"{was}: an invoice from the report cannot be changed")
                 elif inv and inv != "(no invoice)":
                     if followup.INVOICE_RE.fullmatch(inv):
@@ -3681,7 +3689,8 @@ padding:0 7px;margin-left:4px;font-size:11px;font-family:inherit}
             dec, com = str(new["Decision"] or "").replace(DASH, ""), str(new["Comment"] or "")
             dec = re.sub(r" \((pending|paid twice|not a bill payment\?)\)$", "", dec)   # the type's label, when several are listed
             before = decisions.get(new["_key"], {})
-            if dec and dec not in followup.DECISIONS[new["Type"]]:
+            if dec and dec not in followup.DECISIONS[new["Type"]] and not (
+                    dec == before.get("decision") and dec in followup.RETIRED.get(new["Type"], [])):
                 bad.append(f"{new['Invoice']}: \"{dec}\" is not a choice for a {new['Type'].lower()} item")
             elif dec != before.get("decision", "") or (dec and com != before.get("comment", "")):
                 changes[new["_key"]] = {"decision": dec, "comment": com}
