@@ -2,7 +2,7 @@
 # Opens the Bank Reconciliation app (I&M, Ecobank, ...) in the browser. Keep this window open while you use the app.
 cd "$(dirname "$0")"
 URL="http://localhost:8501"
-PY=/opt/anaconda3/bin/python
+PY=.venv/bin/python
 [ -x "$PY" ] || PY=$(command -v python3)
 
 if lsof -iTCP:8501 -sTCP:LISTEN >/dev/null 2>&1; then
