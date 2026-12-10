@@ -7,9 +7,11 @@ if [ -z "$PY" ]; then
   echo "Python was not found. Please install Anaconda (https://www.anaconda.com/download) and run this again."
   read -p "Press Enter to close..." ; exit 1
 fi
+[ -x .venv/bin/python ] || "$PY" -m venv .venv
+PY=.venv/bin/python
 echo "Using Python: $PY"
 echo "Installing the packages (this takes a minute)..."
-"$PY" -m pip install --upgrade streamlit pandas openpyxl python-calamine xlrd reportlab google-api-python-client google-auth google-auth-oauthlib
+"$PY" -m pip install -r requirements.txt
 if [ $? -eq 0 ]; then
   echo ""
   echo "Setup finished. From now on, double-click 'Start Reconciliation' to open the app."
