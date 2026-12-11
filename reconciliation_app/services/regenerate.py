@@ -84,6 +84,8 @@ def _masks(rep, bank, a, b):
     processed = window & ~rep["is_extra_credit"]
     if bank.CODE == "ECO":
         processed &= rep["Cba Rsp Code"].eq("000")
+    if hasattr(bank, "not_counted"):                       # 11/12/2026: BK, the card terminals of another card account
+        processed &= ~bank.not_counted(rep)                # (as in engine.py): listed, not counted
     received = processed & bank.received(rep)
     duplicate = processed & bank.duplicate(rep) & ~received
     pending = processed & bank.pending(rep) & ~received & ~duplicate
