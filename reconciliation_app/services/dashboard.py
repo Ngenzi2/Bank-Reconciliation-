@@ -186,6 +186,8 @@ def daily_facts(month: Fact, details: pd.DataFrame, pending: pd.DataFrame, dupli
     extra = truthy("is_extra_credit") if "is_extra_credit" in details else pd.Series(False, index=details.index)
     if bank.CODE == "ECO" and "Cba Rsp Code" in details:
         keep &= details["Cba Rsp Code"].map(bank._code).eq("000")
+    if hasattr(bank, "not_counted"):                       # 02/12/2026: BK, as in the report's tables
+        keep &= ~bank.not_counted(details)
     done = details[keep & ~extra]
     # an extra credit counts in Received when the review put it there (26/10/2026); Pending / Duplicate: their sheets
     received_rows = (details[(keep & ~extra & truthy("notification_received")) | (keep & extra & status.eq("Notification received"))]
