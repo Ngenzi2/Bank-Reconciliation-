@@ -4934,6 +4934,11 @@ elif state.step == 3:     # Reconcile & Exception Resolution
         if not_bill:
             st.caption(f"{not_bill:,} credits are not bill payments (card, POS, bank transfers, charges, no invoice "
                        "number): counted as received, never matched nor checked.")
+            off = getattr(res, "not_counted", 0)       # 11/12/2026: BK, the card terminals of another card account
+            if off:
+                terms = getattr(engine.get_bank(res.bank), "NOT_COUNTED_TERMINALS", [])
+                st.caption(f"Of them, {off:,} card credits from {' and '.join(terms)} (another card account, asked to "
+                           "BK) are listed in Other credits (BK) but not counted in Processed.")
         st.markdown("  \n".join(f"**{cur}** · {d['rows']:,} rows · {d['matched']:,} matched · "
                                 f"{d['not_found']:,} not found"
                                 + (f" · {d['not_bill']:,} not bill payments" if d.get("not_bill") else "")
