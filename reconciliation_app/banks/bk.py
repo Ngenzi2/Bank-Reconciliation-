@@ -487,6 +487,23 @@ def in_period(rows, attempts, start, end) -> pd.Series:
 NO_INVOICE = "Not found (no invoice number)"
 
 
+# 02/12/2026: the card terminals of another card account (not BOK000181 / BOK000182: their authorisation codes are not
+# in those MPGS exports; which account they are is asked to BK). Their credits stay listed where they were (the
+# statement details, "Other credits (BK)") but are not counted in Processed for now.
+NOT_COUNTED_TERMINALS = ["BKP01657", "BKP01666"]
+
+
+def terminal_of(rows: pd.DataFrame) -> pd.Series:
+    """The card terminal of a credit ("Purchase-settlement advices : ... | BKP01657 ..."), "" when none."""
+    narration = rows["Narration"].fillna("").astype(str) if "Narration" in rows else pd.Series("", index=rows.index)
+    return narration.str.extract(r"\b(BKP\d{5})\b", expand=False).fillna("")
+
+
+def not_counted(rows: pd.DataFrame) -> pd.Series:
+    """(engine hook, 02/12/2026) The credits left out of Processed (and of every table): the NOT_COUNTED_TERMINALS."""
+    return terminal_of(rows).isin(NOT_COUNTED_TERMINALS)
+
+
 def counted_not_reviewed(rows: pd.DataFrame) -> pd.Series:
     """(engine hook) Why a credit is counted in Processed but never matched nor reviewed ("" = handled normally):
     card payments, POS, bank transfers and their charges are not Irembo bill payments; a bill payment with no
@@ -495,6 +512,9 @@ def counted_not_reviewed(rows: pd.DataFrame) -> pd.Series:
     t = rows[TYPE].fillna("Transaction").astype(str)
     out = ("Not an Irembo bill payment (" + t + ")").where(t.ne("Transaction"), "")
     out[t.eq("Transaction") & rows["invoice_number"].isna()] = NO_INVOICE
+    term = terminal_of(rows)
+    off = term.isin(NOT_COUNTED_TERMINALS)
+    out[off] = "Not counted: card terminal " + term[off] + " (another card account, asked to BK)"
     return out
 
 
@@ -590,7 +610,8 @@ def extra_sheets(rep, attempts, start, end, whole) -> dict:
     """(engine hook) The BK sheets of the report:
         SLA violated (BK)    the SLA violated of the period, with Time diff and Charge applicable (notebook)
         Bank transfer (BK)   the Bank transfer and Bank transfer Charges credits of the period
-        Other credits (BK)   every credit that is not an Irembo bill payment (counted in Processed, not checked)
+        Other credits (BK)   every credit that is not an Irembo bill payment (counted in Processed, not checked;
+                             02/12/2026: the NOT_COUNTED_TERMINALS are listed, "Counted in Processed: No")
         Not found (BK)       the Transactions not found in IremboPay, with what the review decided, and the ones
                              with no invoice number (Reason "Not found (no invoice number)", never reviewed)
         Debits (BK)          the debits of the period, refunds included (not counted: not payments)"""
@@ -616,8 +637,12 @@ def extra_sheets(rep, attempts, start, end, whole) -> dict:
     def cols(df, wanted):
         return df[[c for c in wanted if c in df.columns]]
 
+    # 02/12/2026: whether each credit counts in Processed (the terminals of another card account do not, for now)
+    term = terminal_of(others)
+    others = others.assign(**{"Counted in Processed": ("No: card terminal " + term).where(term.isin(NOT_COUNTED_TERMINALS),
+                                                                                         "Yes")})
     return {"SLA violated (BK)": cols(late, sla_cols).sort_values("ValueDate"),
             "Bank transfer (BK)": cols(transfers, stmt + ["Source file"]).sort_values("ValueDate"),
-            "Other credits (BK)": cols(others, stmt + ["Source file"]).sort_values([TYPE, "ValueDate"]),
+            "Other credits (BK)": cols(others, stmt + ["Counted in Processed", "Source file"]).sort_values([TYPE, "ValueDate"]),
             "Not found (BK)": cols(lost, lost_cols).sort_values("ValueDate"),
             "Debits (BK)": cols(debit, debit_cols).sort_values("ValueDate")}
