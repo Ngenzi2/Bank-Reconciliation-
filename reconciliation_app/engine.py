@@ -1411,6 +1411,8 @@ class RunResult:
     ran_at: pd.Timestamp = field(default_factory=pd.Timestamp.now)       # when the run was made
     by_currency: dict = field(default_factory=dict)   # {currency: {"rows", "matched", "not_found", "not_bill", "amount"}}
     not_bill: int = 0           # 27/11/2026: credits counted but never matched (BK: card, POS, transfers, no invoice)
+    not_counted: int = 0        # 02/12/2026: of them, the ones listed but not counted (BK: the terminals of another
+                                # card account, banks/bk.py NOT_COUNTED_TERMINALS)
     review_counts: dict = field(default_factory=dict) # what the reviewed rows became: {"Pending notification": 6, ...}
     sheets: dict = field(default_factory=dict)        # the detail sheets of the report (used by the custom report)
     daily: dict = field(default_factory=dict)         # {day: counts_of(the 5 tables of that day)} (custom charts)
@@ -1539,6 +1541,8 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
     merged.loc[no_invoice_pending, "_to_review"] = False   # BPR: no invoice number -> Pending, never reviewed
     not_bill = current & skip & ~merged["found_in_irembopay"]     # 27/11/2026: counted, never matched (BK)
     res.not_bill = int(not_bill.sum())
+    if hasattr(bank, "not_counted"):
+        res.not_counted = int((current & bank.not_counted(merged)).sum())
     per_cur = merged[current].assign(_not_bill=not_bill[current]).groupby("Currency").agg(
         rows=("found_in_irembopay", "size"), matched=("found_in_irembopay", "sum"), not_bill=("_not_bill", "sum"),
         amount=(amount, "sum"))
@@ -1682,6 +1686,8 @@ def run(base_dir: Path, period: Period, files: list, sla_days: int = 0, compare:
             m = with_extra_decisions(rep, bank.tables(rep, attempts, a, b), window)
             return with_followup(rep, m) if use_followup else m
         processed = window & ~rep["is_extra_credit"]              # every credit on the statement, each invoice once
+        if hasattr(bank, "not_counted"):                          # 02/12/2026: BK, the card terminals of another
+            processed &= ~bank.not_counted(rep)                   # card account: listed, not counted
         received = processed & rep["notification_received"]
         duplicate = processed & rep["paid_other_channel"] & ~received
         pending = processed & rep["is_pending"] & ~received & ~duplicate
