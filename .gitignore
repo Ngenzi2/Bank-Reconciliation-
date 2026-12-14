@@ -31,3 +31,10 @@ slack-webhook*
 
 # ---- documents kept on this computer only
 I&M Bank Reconciliation System - Project Report.docx
+
+# ---- Python virtual environment (made by Setup)
+.venv/
+
+# ---- Docker: the paths of this computer, and an antivirus root certificate (see certs/README.md)
+.env
+certs/*.crt
