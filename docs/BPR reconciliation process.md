@@ -51,7 +51,8 @@ merchant). It also reads `provider_reference`, `payment_channel`, `transaction_r
 2. **Step 2: upload the files.** As each statement is read, it is checked on its own:
    - **The balances must add up row by row:** the balance before + the credit + the debit = the balance after. If
      one row does not add up, the file is **refused** with the place where it breaks ("ask BPR for the complete
-     export").
+     export"). When the rows are only out of order (moved in Excel), the app puts them back in the order of their
+     balances and says so in step 3.
    - **The days a file covers** are read from the dates inside it, not from its name (`august 11 RWF.xlsx` holds 10 Aug).
    - **Accepted range:** a statement is accepted when it covers any day from the **day before** the period to the
      **day after** it.

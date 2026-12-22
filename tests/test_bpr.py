@@ -5,7 +5,7 @@ import io
 
 import pandas as pd
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 import engine as e
 from banks import bpr
@@ -171,6 +171,58 @@ def test_a_file_that_does_not_add_up_is_refused():
     wb.save(buf)
     with pytest.raises(e.ReconError, match="do not add up"):
         read(buf.getvalue())
+
+
+def moved(content, order, drop=()):
+    """The same statement with its rows in another order (row 0 = Opening balance)."""
+    wb = load_workbook(io.BytesIO(content))
+    ws = wb.active
+    rows = [list(r) for r in ws.iter_rows(min_row=2, values_only=True)]
+    ws.delete_rows(2, len(rows))
+    for i in order:
+        if i not in drop:
+            ws.append(rows[i])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_rows_out_of_order_are_put_back(tmp_path):
+    good, mixed = read(statement(ROWS)), read(moved(statement(ROWS), [0, 1, 6, 3, 4, 2, 5, 7, 8]))
+    assert mixed.rows == good.rows
+    assert mixed.balances["reordered"] and not good.balances["reordered"]
+    assert [mixed.balances[k] for k in ("opening", "closing", "net")] == \
+           [good.balances[k] for k in ("opening", "closing", "net")]
+    lines = bpr.check_files([mixed])[1]
+    assert any(ok and "out of order" in text for ok, text in lines)
+    assert not any("out of order" in text for _, text in bpr.check_files([good])[1])
+
+
+def test_a_statement_out_of_order_gives_the_same_report(tmp_path, monkeypatch):
+    good = totals(run(tmp_path, require_review=False))
+    in_order = statement
+    monkeypatch.setitem(globals(), "statement", lambda rows: moved(in_order(rows), [0, 1, 6, 3, 4, 2, 5, 7, 8]))
+    assert totals(run(tmp_path, require_review=False)) == good
+
+
+def test_rows_out_of_order_when_the_same_balance_comes_back():
+    day = "2026-08-03"
+    rows = [(day, "FT1", "SZ1", "886000000001", f"{day} 10:00:00", 0, 500),       # 1000 -> 1500
+            (day, "RWF1", "", "", f"{day} 11:00:00", -500, 0),                     # -> 1000 again
+            (day, "FT2", "SZ2", "886000000002", f"{day} 12:00:00", 0, 700),       # -> 1700
+            (day, "RWF2", "", "", f"{day} 13:00:00", -700, 0),                     # -> 1000 again
+            (day, "FT3", "SZ3", "886000000003", f"{day} 14:00:00", 0, 300)]       # -> 1300
+    for order in ([0, 3, 2, 1, 4, 5], [0, 4, 1, 3, 2, 5], [0, 2, 1, 4, 3, 5]):
+        out = read(moved(statement(rows), order))
+        assert out.rows == 3 and out.balances["closing"] == 1300
+
+
+def test_a_missing_row_is_refused_whatever_the_order():
+    n = len(ROWS)
+    for gone in range(1, n):                       # the last row: the balances before it still add up
+        for order in (range(n + 1), [0, 1, 6, 3, 4, 2, 5, 7, 8]):
+            with pytest.raises(e.ReconError, match="do not add up"):
+                read(moved(statement(ROWS), order, drop=[gone]))
 
 
 def test_without_value_date_the_booking_date_is_used_and_the_row_is_flagged():

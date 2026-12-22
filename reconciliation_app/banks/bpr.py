@@ -40,6 +40,8 @@ Rules
       A VALUE_DATE without time is checked by day: on time when paid_at is on the same day.
     - An invoice credited more than once: the credit IremboPay recorded (DESCRIPTION = provider_reference) counts,
       the others go to review. A credit cancelled by a debit of the same description and amount goes to review.
+    - 21/12/2026: rows out of order (moved in Excel) are put back in the order of their balances, with a note, only
+      when every row fits and the last balance is unchanged; a file with a missing row is still refused.
     - Every file is checked row by row against its balances (a file that does not add up is refused), and the files
       against each other: money that came in with no row = a missing payment (shown, not blocking); money that went out with no
       row = a missing debit (shown, not blocking); a file whose balance column is only shifted, while its rows are
@@ -208,6 +210,30 @@ def _columns(header: list) -> list:
     return out
 
 
+def _in_order(balance, moves, start):
+    """The rows in the order of their balances (each one starts where the row before ends), from the row `start` to
+    the balance of the last row; None when they do not all fit (a row is missing or changed)."""
+    if balance.isna().any():
+        return None
+    opens_at = {}
+    for i in reversed(balance.index.drop(start)):
+        opens_at.setdefault(round(balance[i] - moves[i], 2), []).append(i)
+    # the same balance can come back several times: a row that leads nowhere is put aside, then placed at the end
+    path, order = [start], []
+    while path:
+        after = opens_at.get(round(balance[path[-1]], 2))
+        if after:
+            path.append(after.pop())
+        else:
+            order.append(path.pop())
+    order.reverse()
+    b = balance[order]
+    fits = (b.shift(1) + moves[order] - b).abs().iloc[1:].le(0.5).all()
+    if len(order) != len(balance) or not fits or abs(b.iloc[-1] - balance.iloc[-1]) > 0.5:
+        return None
+    return order
+
+
 def read_statement(content: bytes, name: str, excel_engine=None):
     """Return (rows, other_credits, info). rows = the credits (the Irembo payments), with the statement's own column
     names + Currency (blank: taken from IremboPay) + the checks' columns. info: currency (blank), first / last (the
@@ -237,11 +263,15 @@ def read_statement(content: bytes, name: str, excel_engine=None):
     moves = (credit + debit).where(~opening, 0)
     expected = balance.shift(1) + moves
     breaks = (expected - balance).abs().gt(0.5) & balance.notna() & balance.shift(1).notna()
-    if breaks.any():
+    order = _in_order(balance, moves, data.index[opening][0] if opening.any() else data.index[0]) if breaks.any() else None
+    if order:
+        data, credit, debit, balance = (x.loc[order].reset_index(drop=True) for x in (data, credit, debit, balance))
+        moves, opening, no_time = (x.loc[order].reset_index(drop=True) for x in (moves, opening, no_time))
+    elif breaks.any():
         at = data.loc[breaks.idxmax()]
         raise ValueError(f"{name}: the balances do not add up at {at['BOOKING_DATE']} {at['BANK_REFERENCE']} "
                          f"(expected {expected[breaks.idxmax()]:,.0f}, the file says {balance[breaks.idxmax()]:,.0f}). "
-                         "A row may be missing: ask BPR for the complete export.")
+                         "A row may be missing or changed: ask BPR for the complete export.")
     first_bal = balance[opening].iloc[0] if opening.any() else balance.iloc[0] - moves.iloc[0]
 
     # ---- a credit cancelled by a debit of the same description and amount (its money did not stay)
@@ -281,7 +311,7 @@ def read_statement(content: bytes, name: str, excel_engine=None):
     info = {"currency": "", "date_from": None, "date_to": None, "first": first, "last": last,
             "balances": {"name": name, "first": first, "last": last, "opening": float(first_bal),
                          "closing": float(balance.dropna().iloc[-1]), "net": float(moves[~opening].sum()),
-                         "usd_name": "USD" in name.upper(),
+                         "usd_name": "USD" in name.upper(), "reordered": bool(order),
                          "refs": frozenset(r for r in data.loc[~opening, "BANK_REFERENCE"] if r),
                          "rows": [(r, float(m), float(b)) for r, m, b in zip(data.loc[~opening, "BANK_REFERENCE"],
                                                                              moves[~opening], balance[~opening])]}}
@@ -421,6 +451,10 @@ def check_files(statements: list) -> tuple:
             accounts.setdefault("USD" if b["usd_name"] else "RWF", []).append(b)
     for account, files in accounts.items():
         files = sorted(files, key=lambda b: (b["first"], b["last"]))
+        for b in files:
+            if b.get("reordered"):
+                lines.append((True, f"{account}: the rows of {b['name']} were out of order; put back in the order of "
+                                    "their balances (no row is missing)"))
         # a file whose rows are all in another file (e.g. one day exported again inside a longer export) is left
         # out of the check: its rows are counted once (repeated rows are dropped when reconciling)
         inside = [b for b in files if b["refs"] and any(o is not b and b["refs"] < o["refs"] for o in files)]
