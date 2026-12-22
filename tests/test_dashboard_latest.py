@@ -115,7 +115,7 @@ def test_the_comment_is_a_channel_and_names_a_bank():
     assert followup.bank_now(it, {"a": {"decision": "Received later", "comment": "Through BK channel"}}) == "BK"
     assert followup.bank_now(it, {"a": {"decision": "Refunded", "comment": "Through BK channel"}}) == "BPR"
     assert followup.bank_now(it, {}) == "BPR"
-    assert followup.INVOICE_RE.fullmatch("886246923183") and not followup.INVOICE_RE.fullmatch("88624692318")
+    assert followup.INVOICE_RE.fullmatch("886900002583") and not followup.INVOICE_RE.fullmatch("88624692318")
 
 
 def test_publish_keeps_the_bank_a_received_later_item_was_paid_through():

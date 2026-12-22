@@ -14,7 +14,7 @@ from banks import bk
 HEAD = ["RowNum", "RECTYPE", "Currency", "AccountNumber", "BookingDate", "ValueDate", "ProcessingDateTime",
         "TransactionType", "TheirReference", "Source", "OurReference", "DebitAcct", "CreditAcct", "CreditAmt",
         "DebitAmt", "Narration", "ApiId", "Balance"]
-RWF, USD = "100081756273", "100081756467"
+RWF, USD = "100081900003", "100081900004"
 YACU = "New BK Yacu BILL PAYMENT IREMBO"
 
 
@@ -138,7 +138,7 @@ def test_xlsx_statement_is_read():
 
 
 @pytest.mark.parametrize("account, currency, words", [
-    ("100010639478", "RWF", "not one of the 5 Irembo collection accounts"),     # Irembo's operating account
+    ("100010900001", "RWF", "not one of the 5 Irembo collection accounts"),     # Irembo's operating account
     ("1.00E+11", "RWF", "opened and saved in Excel"),                           # an Excel-damaged file
     (USD, "RWF", "is a USD account"),
 ])
@@ -178,7 +178,7 @@ def test_a_statement_without_source_column_gives_the_same_types_and_invoices():
     assert new["_narration_invoice"].tolist() == old["_narration_invoice"].tolist()
     assert new.loc[2, "Source"] == "Branch Teller" and new.loc[11, "Source"] == "IB Account transfer"
     assert bk.narration_source(pd.Series(["Incoming  Trsf frm local banks | A NAME", "Cash Deposit-Foreign Currency : 1/2",
-                                          "Bill Payment Irembo | 886273324612 Irembo bill", "MTN Push to Bank : x"])
+                                          "Bill Payment Irembo | 886900002612 Irembo bill", "MTN Push to Bank : x"])
                                ).tolist() == ["Incoming Trsf frm local banks", "Branch Teller", "Bill Payment IREMBO",
                                               "MTN Push to Bank"]
 
@@ -358,21 +358,21 @@ def test_every_collection_account_needs_a_file():
     chk = e.check_period(e.make_period("day", "2026-08-03"), files, "BK", today="2026-11-04")
     assert any(RWF in t and ok for ok, t in chk.lines)
     assert sum("no file added" in b for b in chk.blocking) == 2          # USD and EUR
-    for account in ("100081756621", "100011044926"):                    # GBP (11/11/2026) and the second RWF account
+    for account in ("100081900006", "100011900002"):                    # GBP (11/11/2026) and the second RWF account
         assert not any(account in b for b in chk.blocking)              # (16/11/2026): no file only warns
         assert any(account in t and "optional" in t and not ok for ok, t in chk.lines)
 
 
 def test_the_invoice_after_a_bar_in_the_narration_is_found():
-    """11/11/2026: BK's October 2026 files write "BK YACU BILL PAYMENT IREMBO | 886273324612 Irembo bill" (a "|", no
+    """11/11/2026: BK's October 2026 files write "BK YACU BILL PAYMENT IREMBO | 886900002612 Irembo bill" (a "|", no
     "/"), and the Source in capitals: the invoice is still cut from the Narration."""
     from banks import bk
     rows = pd.DataFrame({"Source": ["BK YACU BILL PAYMENT IREMBO", "New bk App Bill Payment IREMBO", "AGENT REFUND"],
-                         "Narration": ["BK YACU BILL PAYMENT IREMBO | 886273324612 Irembo billIrembo Ser",
-                                       "New bk App Bill Payment IREMBO | 876273903802 Irembo bill",
-                                       "AGENT REFUND | 886273324613"]})
+                         "Narration": ["BK YACU BILL PAYMENT IREMBO | 886900002612 Irembo billIrembo Ser",
+                                       "New bk App Bill Payment IREMBO | 876900000602 Irembo bill",
+                                       "AGENT REFUND | 886900002613"]})
     inv, rule = bk.narration_invoice(rows)
-    assert list(inv) == ["886273324612", "876273903802", ""]               # not a bill payment: not cut
+    assert list(inv) == ["886900002612", "876900000602", ""]               # not a bill payment: not cut
     assert rule[0] == "Narration (after |)"
 
 

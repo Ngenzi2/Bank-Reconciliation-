@@ -78,7 +78,7 @@ has it (August: 7 of 21 found, e.g. TT26226M0NPS = USD 750 for RFDA; September: 
 
 Not matched in August (26 credits): `FTCM…` branch credits without DOC ID (e.g. RWF 1,000,000 on 14/08,
 RWF 285,000 and RWF 260,000 on 06/08), 2 `TT…` credits with no description, and 6 credits whose DOC ID is not in the
-August payment file. One of these is in the September file (`886236656500`, credited 26/08, `paid_at` 23/09, which is
+August payment file. One of these is in the September file (`886900002000`, credited 26/08, `paid_at` 23/09, which is
 late). These go to Exception Resolution like any bank.
 
 ## 5. Dates: period and SLA
@@ -113,7 +113,7 @@ balance, and each file opens where the one before closed. In August this finds:
 
 1–2 Aug are covered by `JULY 30 TO AUG 2 frw.xlsx` (30 Jul – 2 Aug, balances consistent): 4 RWF credits on 1–2 Aug,
 RWF 240,000, **all 4 matched** (DESCRIPTION = `provider_reference`, and DOC ID). The fifth IremboPay payment of those
-days is **USD 150** (`886212617782`, internet banking, 1 Aug): it needs a **USD statement for 1 Aug**, which is
+days is **USD 150** (`886900001182`, internet banking, 1 Aug): it needs a **USD statement for 1 Aug**, which is
 missing (the USD files cover 6, 14 and 20 Aug only).
 
 Files with a wrong name: `august 11 RWF.xlsx` contains **10 Aug**; `aug 21 to 23 RWF.xlsx` contains 21–22 Aug
@@ -130,7 +130,7 @@ Files with a wrong name: `august 11 RWF.xlsx` contains **10 Aug**; `aug 21 to 23
 | Paid with another channel | found, but IremboPay says another provider |
 
 **Credited twice:** 11 invoice numbers were credited twice or three times in August, each time with a different bank
-reference and its own DESCRIPTION. For example, `886232212512` was credited three times RWF 10,000 on 20/08. These
+reference and its own DESCRIPTION. For example, `886900001712` was credited three times RWF 10,000 on 20/08. These
 are flagged as extra credits, as I&M does.
 
 ## 8. August in figures

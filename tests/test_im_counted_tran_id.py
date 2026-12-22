@@ -17,10 +17,10 @@ def statement(rows):
 
 
 def test_the_second_credit_shows_the_tran_id_counted(tmp_path):
-    rows = [("19/11/2026", "886323167318", "0227813", "500.00"),        # counted
-            ("19/11/2026", "886323167318", "0228662", "500.00"),        # the same invoice again
+    rows = [("19/11/2026", "886900003618", "0227813", "500.00"),        # counted
+            ("19/11/2026", "886900003618", "0228662", "500.00"),        # the same invoice again
             ("19/11/2026", "886323000001", "0228700", "1,000.00")]
-    pays = [dict(invoice="886323167318", amount=500, paid_at="2026-11-19 14:09:15", ref="P1", provider="I_M",
+    pays = [dict(invoice="886900003618", amount=500, paid_at="2026-11-19 14:09:15", ref="P1", provider="I_M",
                  channel="I_M_APP_WEB"),
             dict(invoice="886323000001", amount=1000, paid_at="2026-11-19 15:00:00", ref="P2", provider="I_M",
                  channel="I_M_APP_WEB")]

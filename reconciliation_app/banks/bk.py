@@ -161,7 +161,7 @@ EXTRA_SHEETS = ["SLA violated (BK)", "Bank transfer (BK)", "Other credits (BK)",
 # 4. READING A STATEMENT
 # =====================================================================================================================
 def _code(values: pd.Series) -> pd.Series:
-    """An account / date / reference cell as text: '100081756273.0' -> '100081756273', 'nan' / None -> ''."""
+    """An account / date / reference cell as text: '100081900003.0' -> '100081900003', 'nan' / None -> ''."""
     text = values.astype(object).where(values.notna(), "").astype(str).str.strip()
     return text.str.replace(r"^(\d+)\.0+$", r"\1", regex=True).replace({"nan": "", "NaN": "", "None": ""})
 
@@ -182,7 +182,7 @@ def _days(values: pd.Series) -> pd.Series:
 
 def _rounded(text: str, account: str) -> bool:
     """True when `text` is the account number as Excel leaves a long number: '1.00082E+11' (a .csv saved from Excel)
-    or '100082000000' (the .xlsx), for account '100081756273' - the same number, rounded to the digits kept."""
+    or '100082000000' (the .xlsx), for account '100081900003' - the same number, rounded to the digits kept."""
     try:
         value = float(text)
     except ValueError:
@@ -312,7 +312,7 @@ def row_types(rows: pd.DataFrame) -> pd.Series:
 def narration_source(narration: pd.Series) -> pd.Series:
     """16/11/2026: the Source of a row read from its Narration, for a file without a Source column (BK's monthly
     export since September 2026) and for a Source an Excel lookup left as "#N/A". The Narration starts with the
-    channel, before the first ":" or "|" ("BK YACU BILL PAYMENT IREMBO | 886273324612 Irembo bill"):
+    channel, before the first ":" or "|" ("BK YACU BILL PAYMENT IREMBO | 886900002612 Irembo bill"):
         a Source the rules know           its usual spelling (capitals and double spaces aside)
         a cash deposit at a branch        Branch Teller ("Cash Deposit : ...", "Cash Deposit-Foreign Currency : ...":
                                           in the files of July and August 2026 every one of them is Branch Teller)
@@ -368,7 +368,7 @@ def narration_invoice(rows: pd.DataFrame):
     """(invoice, rule) cut from the Narration, by Source (the notebook's 3 ways; MTN is cut the third way):
         Bill payment sources (SLASH_SOURCES)  after the last "/", the first 12 characters; with no "/", after the
                                               first "|" (11/11/2026: BK's October 2026 files: "BK YACU BILL PAYMENT
-                                              IREMBO | 886273324612 Irembo bill"). Sources: capitals not compared.
+                                              IREMBO | 886900002612 Irembo bill"). Sources: capitals not compared.
         Branch Teller                         after the last ":", the first 12 characters
         MTN Irembo payments                   after the first ":", spaces removed, the last 12 characters
     Only a 12-digit number is kept."""

@@ -135,7 +135,7 @@ def test_no_invoice_credit_is_pending_automatically_but_stays_in_review():
     straight away - but, unlike BPR's NO_INVOICE_PENDING, it is not removed from Exception Resolution, so a
     person can still see and override it."""
     import engine
-    assert engine.has_invoice_number("886299919186") is True
+    assert engine.has_invoice_number("886900003486") is True
     assert engine.has_invoice_number("IREMBO|27-Oct-2026|000162") is False
     assert engine.has_invoice_number(None) is False
 

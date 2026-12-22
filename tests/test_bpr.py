@@ -156,7 +156,7 @@ def test_a_value_date_without_time_is_checked_by_day(tmp_path):
 
 
 def test_the_data_sheet_is_found_and_other_sheets_ignored():
-    content = statement(ROWS, sheets={"Sheet1": [["20145323788", "886244898333"]], "SQL": [["select ..."]]})
+    content = statement(ROWS, sheets={"Sheet1": [["20145323788", "886900002433"]], "SQL": [["select ..."]]})
     assert read(content).rows == 7
 
 
@@ -341,7 +341,7 @@ def test_sla_setting_is_in_minutes_with_1_by_default(tmp_path):
 
 
 def test_credited_again_says_whether_irembopay_recorded_it(tmp_path):
-    """Like invoice 886239268688 on 27/08: 4 credits, IremboPay recorded 2 transactions; 1 counts, 3 are checked."""
+    """Like invoice 886900002388 on 27/08: 4 credits, IremboPay recorded 2 transactions; 1 counts, 3 are checked."""
     rows = [("2026-08-27", f"FT{n}", f"SZ{n}", "886000000077", f"2026-08-27 13:2{n}:00", 0, 10000) for n in range(4)]
     pays = [("886000000077", 10000, "RWF", "2026-08-27 13:28:36", "BPR_RW", "SZ3"),
             ("886000000077", 10000, "RWF", "2026-08-27 13:28:36", "BPR_RW", "SZ1")]

@@ -214,21 +214,21 @@ def test_an_invoice_charged_twice_is_to_refund_and_decline_reasons_are_ranked():
 def test_the_mpgs_orders_export_is_read_too():
     """30/11/2026: MPGS's orders export (one row per order, its final status), e.g. in a May 2026 report."""
     orders = pd.DataFrame([
-        {"Merchant ID": "BOK000181", "Order ID": "876142063948-ac5717a4", "Order Reference": "be02f3",
+        {"Merchant ID": "BOK000181", "Order ID": "876900000248-ac5717a4", "Order Reference": "be02f3",
          "Order Status": "Captured", "Order Date": "2026-05-22 14:25:32", "Order Amount (amount only)": "50,000",
          "Order Amount (currency only)": "RWF", "Payment Method": "Visa", "Account Identifier": "471375xxxxxx3714",
          "Risk Assessment Result": "Accepted"},
-        {"Merchant ID": "BOK000181", "Order ID": "876142715144", "Order Reference": "221e42", "Order Status": "Failed",
+        {"Merchant ID": "BOK000181", "Order ID": "876900000444", "Order Reference": "221e42", "Order Status": "Failed",
          "Order Date": "2026-05-22 22:35:11", "Order Amount (amount only)": "32,500",
          "Order Amount (currency only)": "RWF", "Payment Method": "Visa", "Account Identifier": "413213xxxxxx2115",
          "Risk Assessment Result": "Rejected"},
-        {"Merchant ID": "BOK000181", "Order ID": "876142239243", "Order Reference": "", "Order Status":
+        {"Merchant ID": "BOK000181", "Order ID": "876900000343", "Order Reference": "", "Order Status":
          "Authentication Unsuccessful", "Order Date": "2026-05-22 15:11:18", "Order Amount (amount only)": "10,000",
          "Order Amount (currency only)": "RWF", "Payment Method": "Mastercard", "Account Identifier": "519896xxxxxx0051",
          "Risk Assessment Result": ""}])
     assert cards.kind_of(orders) == "mpgs_orders"
     g = cards.read_gateway(orders)
-    assert list(g.status) == ["Charged", "Failed", "Failed"] and g.invoice.iloc[0] == "876142063948"
+    assert list(g.status) == ["Charged", "Failed", "Failed"] and g.invoice.iloc[0] == "876900000248"
     assert g.amount.iloc[0] == 50000 and list(g.error[1:]) == ["Rejected by the fraud rules", "3-D Secure check failed"]
 
 

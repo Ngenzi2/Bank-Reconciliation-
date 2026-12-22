@@ -24,3 +24,12 @@ def isolated_secrets(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "no-drive-settings.toml")
     monkeypatch.setattr(config.load, "__defaults__", (tmp_path / "no-drive-settings.toml", None))
     return secrets
+
+
+@pytest.fixture(autouse=True)
+def made_up_bk_accounts(monkeypatch):
+    """The tests use made-up BK account numbers, never the real ones."""
+    from banks import bk
+    monkeypatch.setattr(bk, "ACCOUNTS", {"100081900003": "RWF", "100011900002": "RWF", "100081900004": "USD",
+                                         "100081900005": "EUR", "100081900006": "GBP"})
+    monkeypatch.setattr(bk, "OPTIONAL_ACCOUNTS", {"100081900006", "100011900002"})

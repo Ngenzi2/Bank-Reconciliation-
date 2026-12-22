@@ -232,9 +232,9 @@ def test_invoices_found_in_an_uploaded_file():
 
 
 def test_an_uploaded_csv_is_read_as_text():
-    sheets = followup.read_list(b"invoice_number,provider_reference\n886302716630,SZABAFTUXKJU\n", "export.csv")
+    sheets = followup.read_list(b"invoice_number,provider_reference\n886900003530,SZABAFTUXKJU\n", "export.csv")
     found = followup.find_invoices([item_bpr("a", "FT1", "SZABAFTUXKJU")], {}, sheets, "export.csv")
-    assert found["a"]["invoice"] == "886302716630"
+    assert found["a"]["invoice"] == "886900003530"
 
 
 def test_invoices_found_are_kept_on_drive_with_the_decisions():
@@ -252,13 +252,13 @@ def test_the_sheet_to_ask_bpr_has_the_bill_payments_only(tmp_path):
     from types import SimpleNamespace
     rows = [{"Currency": "RWF", "VALUE_DATE": "2026-10-12", "BANK_REFERENCE": r, "DESCRIPTION": d, "CREDIT": 500,
              "invoice_number": None} for r, d in (("FT1", "SZABAFTUXKJU"), ("FT2", "20146551811"),
-                                                  ("FT3", "FTCM26286YTIPXBYA"), ("TT4", "886284754415"), ("TT5", ""))]
+                                                  ("FT3", "FTCM26286YTIPXBYA"), ("TT4", "886900003015"), ("TT5", ""))]
     path = tmp_path / "r.xlsx"
     with pd.ExcelWriter(path) as xw:
         pd.DataFrame(rows).to_excel(xw, sheet_name="Pending notification", index=False)
     items = followup.items_from_report(path, SimpleNamespace(modified="2026-10-20", name="r.xlsx"), "BPR")
     branch = next(i for i in items if i["reference"] == "TT4")
-    assert branch["invoice"] == "886284754415" and branch["key"] == "BPR|Pending||TT4|500.00"
+    assert branch["invoice"] == "886900003015" and branch["key"] == "BPR|Pending||TT4|500.00"
     assert [i["reference"] for i in followup.to_ask(items, {})] == ["FT1", "FT2", "TT5"]      # empty: not known
     assert [i["reference"] for i in followup.to_ask(items, {items[0]["key"]: {"decision": "Refunded"}})] == ["FT2", "TT5"]
 

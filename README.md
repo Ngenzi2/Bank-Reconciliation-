@@ -151,7 +151,7 @@ created", only files, then Google Drive "Create file"). In the app, BPR and BK t
 **Google Drive / This computer** choice as Ecobank.
 
 Inside each folder the statements are kept by month, named from the days inside them, e.g.
-`BPR / 2026-11 / BPR_RWF_2026-11-17.xls` or `BK / 2026-11 / BK_RWF_2026-11-01_100081756273.csv` (the same way as
+`BPR / 2026-11 / BPR_RWF_2026-11-17.xls` or `BK / 2026-11 / BK_RWF_2026-11-01_100081900003.csv` (the same way as
 the I&M statements, `I&M / RWF / 2026-11 / IM_RWF_2026-11-02.xls`, and the reports' month folders).
 A new file the flow drops in the bank folder is filed this way by a service account that is shared **only** on the
 BPR and BK folders (Editor), so it cannot see anything else on Drive. It moves and renames, never deletes; a file it

@@ -8,7 +8,7 @@ month folders:
 
     BPR / 2026-11 / BPR_RWF_2026-11-17.xls
     BPR / 2026-08 / BPR_RWF_2026-08-14_to_2026-08-17.xlsx
-    BK / 2026-11 / BK_RWF_2026-11-01_100081756273.csv            (BK: one file per account, two RWF accounts)
+    BK / 2026-11 / BK_RWF_2026-11-01_100081900003.csv            (BK: one file per account, two RWF accounts)
 
 A file over two months goes in the month that holds most of its days (BK's August statement starts on 28 July).
 

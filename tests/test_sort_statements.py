@@ -59,7 +59,7 @@ def fake_read(name, content, bank=None):
         raise engine.ReconError(f"{name}: the balances do not add up")
     first, last = (pd.Timestamp(d) for d in (text.split("|") * 2)[:2])
     currency = "USD" if getattr(bank, "CODE", bank) == "BK" and "usd" in name.lower() else ""
-    account = {"balances": {"account": "100081756467"}} if getattr(bank, "CODE", bank) == "BK" else {}
+    account = {"balances": {"account": "100081900004"}} if getattr(bank, "CODE", bank) == "BK" else {}
     return engine.UploadedFile(name, "bank", engine.file_digest(content), pd.DataFrame(), currency, first, last, 1,
                                **account)
 
@@ -156,7 +156,7 @@ def test_bk_takes_the_currency_of_the_file(monkeypatch):
     drive = FakeDrive()
     drive.add("u", "export usd.csv", "bk-folder", "2026-11-03")
     ss.sort(drive, drive, "bk-folder", "BK")
-    assert drive.items["u"].name == "BK_USD_2026-11-03_100081756467.csv" and folder_of(drive, "u") == "2026-11"
+    assert drive.items["u"].name == "BK_USD_2026-11-03_100081900004.csv" and folder_of(drive, "u") == "2026-11"
 
 
 def test_a_file_over_two_months_goes_where_most_of_its_days_are():

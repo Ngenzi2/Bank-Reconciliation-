@@ -33,21 +33,21 @@ def fake_http(status, payload):
 def test_answers_are_read_from_irembopay_codes(monkeypatch, status, code, expected):
     monkeypatch.setattr(C.urllib.request, "urlopen", fake_http(status, {"success": False,
                                                                          "errors": [{"code": code, "detail": "x"}]}))
-    assert C.check("886213126169") == expected
+    assert C.check("886900001269") == expected
 
 
 def test_an_invoice_that_can_still_be_paid_is_open(monkeypatch):
     monkeypatch.setattr(C.urllib.request, "urlopen", fake_http(200, {"success": True, "data": {}}))
-    assert C.check("886213126169") == "Open, not paid yet"
+    assert C.check("886900001269") == "Open, not paid yet"
 
 
 def test_no_internet_or_odd_answer_is_could_not_check(monkeypatch):
     def down(req, timeout=None):
         raise OSError("no internet")
     monkeypatch.setattr(C.urllib.request, "urlopen", down)
-    assert C.check("886213126169") == C.COULD_NOT
+    assert C.check("886900001269") == C.COULD_NOT
     monkeypatch.setattr(C.urllib.request, "urlopen", fake_http(500, {"oops": True}))
-    assert C.check("886213126169") == C.COULD_NOT
+    assert C.check("886900001269") == C.COULD_NOT
 
 
 def test_a_value_that_is_not_an_invoice_number_is_not_sent(monkeypatch):
@@ -61,10 +61,10 @@ def test_an_invoice_that_can_still_be_paid_also_gives_its_currency(monkeypatch):
     """13/11/2026: IremboPay gives the currency of an open invoice; a paid or expired one has none."""
     monkeypatch.setattr(C.urllib.request, "urlopen",
                         fake_http(200, {"success": True, "data": {"currency": "usd", "amount": 1.0}}))
-    assert C.check_details("886213126169") == ("Open, not paid yet", "USD")
+    assert C.check_details("886900001269") == ("Open, not paid yet", "USD")
     monkeypatch.setattr(C.urllib.request, "urlopen",
                         fake_http(400, {"success": False, "errors": [{"code": "BAD_INVOICES_PAID", "detail": "x"}]}))
-    assert C.check_details("886213126169") == ("Paid", "")
+    assert C.check_details("886900001269") == ("Paid", "")
 
 
 def wait(checker, invoices, seconds=5):
@@ -124,42 +124,42 @@ def test_ten_invoices_are_looked_up_at_the_same_time():
 def test_rows_without_an_invoice_number_are_not_looked_up_and_do_not_block_the_progress():
     calls = []
     checker = C.Checker(lookup=lambda inv: calls.append(inv) or "Paid", pause=0)
-    invoices = ["886213126169", "", "nan"]
+    invoices = ["886900001269", "", "nan"]
     checker.add(invoices)
     wait(checker, invoices)
     assert checker.progress(invoices) == (1, 1, 0)                    # done: the blank rows are not counted
     assert checker.answer("") == C.NO_INVOICE and checker.answer("nan") == C.NO_INVOICE
-    assert calls == ["886213126169"]
+    assert calls == ["886900001269"]
 
 
 def test_checker_keeps_the_currency_of_an_open_invoice():
     """13/11/2026: a lookup that answers (answer, currency); one that answers only the answer still works."""
-    checker = C.Checker(lookup=lambda inv: ("Open, not paid yet", "USD") if inv == "886213126169" else "Paid", pause=0)
-    invoices = ["886213126169", "886213126170"]
+    checker = C.Checker(lookup=lambda inv: ("Open, not paid yet", "USD") if inv == "886900001269" else "Paid", pause=0)
+    invoices = ["886900001269", "886900001270"]
     checker.add(invoices)
     wait(checker, invoices)
-    assert checker.answer("886213126169") == "Open, not paid yet" and checker.currency("886213126169") == "USD"
-    assert checker.answer("886213126170") == "Paid" and checker.currency("886213126170") == ""
-    assert checker.currencies() == {"886213126169": "USD"}
+    assert checker.answer("886900001269") == "Open, not paid yet" and checker.currency("886900001269") == "USD"
+    assert checker.answer("886900001270") == "Paid" and checker.currency("886900001270") == ""
+    assert checker.currencies() == {"886900001269": "USD"}
 
 
 def test_an_open_invoice_gives_its_amount_too(monkeypatch):
     """27/11/2026: the amount of an open invoice (compared on the Follow-up page); none for a paid one."""
     monkeypatch.setattr(C.urllib.request, "urlopen",
                         fake_http(200, {"success": True, "data": {"currency": "usd", "amount": 1.0}}))
-    assert C.check_full("886005194660") == ("Open, not paid yet", "USD", 1.0)
+    assert C.check_full("886900000960") == ("Open, not paid yet", "USD", 1.0)
     monkeypatch.setattr(C.urllib.request, "urlopen",
                         fake_http(400, {"success": False, "errors": [{"code": "BAD_INVOICES_PAID", "detail": "x"}]}))
-    assert C.check_full("886005194660") == ("Paid", "", None)
-    checker = C.Checker(lookup=lambda inv: ("Open, not paid yet", "USD", 1.0) if inv == "886005194660" else "Paid",
+    assert C.check_full("886900000960") == ("Paid", "", None)
+    checker = C.Checker(lookup=lambda inv: ("Open, not paid yet", "USD", 1.0) if inv == "886900000960" else "Paid",
                         pause=0)
-    invoices = ["886005194660", "886213126170"]
+    invoices = ["886900000960", "886900001270"]
     checker.add(invoices)
     wait(checker, invoices)
-    assert checker.amount("886005194660") == 1.0 and checker.amount("886213126170") is None
-    checker.recheck(["886005194660"])
-    wait(checker, ["886005194660"])
-    assert checker.amount("886005194660") == 1.0
+    assert checker.amount("886900000960") == 1.0 and checker.amount("886900001270") is None
+    checker.recheck(["886900000960"])
+    wait(checker, ["886900000960"])
+    assert checker.amount("886900000960") == 1.0
 
 
 def test_check_all_again_asks_every_invoice_again():

@@ -226,7 +226,7 @@ def test_mpgs_counts_the_try_irembopay_recorded():
     """Fix 2: MPGS charged one invoice twice; its Transaction ID never equals IremboPay's SESSION reference, so the
     charge counted is the one with the same amount that IremboPay recorded seconds later - not simply the first."""
     rows = pd.DataFrame({
-        "invoice_number": ["876320711208"] * 2, "Gateway": ["MPGS"] * 2,
+        "invoice_number": ["876900000808"] * 2, "Gateway": ["MPGS"] * 2,
         "Charged at": pd.to_datetime(["2026-11-17 11:40:00", "2026-11-17 11:54:24"]),
         "Amount": [5000.0, 5000.0], "Gateway reference": ["t1", "t2"],
         "provider_reference": ["SESSION0002E90"] * 2, "amount": [5000.0] * 2,
@@ -240,11 +240,11 @@ def test_a_payment_just_after_the_period_is_paid_later(tmp_path):
     period)", not a failure."""
     stmt = cs_export([
         ("Nov 17 2026 10:00:00 AM SAST", "886000000001", REQ[1], "500", "RWF", OK, "100"),
-        ("Nov 22 2026 09:08:00 PM SAST", "886332083660", REQ[2], "700", "RWF", FAIL, "476"),
-        ("Nov 23 2026 12:11:00 AM SAST", "886332083660", REQ[3], "700", "RWF", OK, "100")])
+        ("Nov 22 2026 09:08:00 PM SAST", "886900003760", REQ[2], "700", "RWF", FAIL, "476"),
+        ("Nov 23 2026 12:11:00 AM SAST", "886900003760", REQ[3], "700", "RWF", OK, "100")])
     pay = irembopay_export([
         ("886000000001", "500", "RWF", "PAID", "2026-11-17 10:00:02", REQ[1], "ONLINE_CARD", "SUCCESSFUL"),
-        ("886332083660", "700", "RWF", "PAID", "2026-11-23 00:11:03", REQ[3], "ONLINE_CARD", "SUCCESSFUL")])
+        ("886900003760", "700", "RWF", "PAID", "2026-11-23 00:11:03", REQ[3], "ONLINE_CARD", "SUCCESSFUL")])
     engine.run(tmp_path, engine.make_period("week", "2026-11-16"), [_read("cs.csv", stmt), _read("pay.csv", pay)],
                bank=engine.get_bank("CARD"), report_dir=tmp_path, require_review=False)
     book = openpyxl.load_workbook(next(Path(tmp_path).rglob("*.xlsx")), read_only=True)

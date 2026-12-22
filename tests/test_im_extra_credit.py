@@ -7,7 +7,7 @@ from banks import im
 
 def test_the_earliest_credit_counts_and_the_others_are_reviewed():
     rows = pd.DataFrame({
-        "invoice_number": ["886281187773", "886281187773", "886000000001", "886000000002", None],
+        "invoice_number": ["886900002873", "886900002873", "886000000001", "886000000002", None],
         "found_in_irembopay": [True, True, True, False, False],
         "Value Date": pd.to_datetime(["2026-10-09", "2026-10-09", "2026-10-09", "2026-10-09", "2026-10-09"]),
         "Tran Id": ["S2", "S1", "S3", "S4", "S5"],

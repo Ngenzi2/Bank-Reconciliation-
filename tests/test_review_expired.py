@@ -144,11 +144,11 @@ def test_ecobank_review_ignores_the_cba_reference():
     """Ecobank: an invoice is recognised by currency | Request Date | invoice - the Cba Ref No is not in the IremboPay
     files and can be missing, so it never stops a decision from matching. I&M still uses its bank reference."""
     rows = pd.DataFrame({"Currency": ["RWF", "RWF"], "Request Date": pd.to_datetime(["2026-08-10", "2026-08-19"]),
-                         "Cba Ref No": [None, "C1"], "invoice_number": ["886222926783", "886231956838"]})
-    assert e.key_of(rows, "ECO").tolist() == ["RWF|2026-08-10||886222926783", "RWF|2026-08-19||886231956838"]
+                         "Cba Ref No": [None, "C1"], "invoice_number": ["886900001583", "886900001638"]})
+    assert e.key_of(rows, "ECO").tolist() == ["RWF|2026-08-10||886900001583", "RWF|2026-08-19||886900001638"]
     im = pd.DataFrame({"Currency": ["RWF"], e.get_bank("IM").COLUMNS["payment_date"]: pd.to_datetime(["2026-08-10"]),
-                       e.get_bank("IM").COLUMNS["reference"]: ["FT123"], "invoice_number": ["886222926783"]})
-    assert e.key_of(im, "IM").tolist() == ["RWF|2026-08-10|FT123|886222926783"]
+                       e.get_bank("IM").COLUMNS["reference"]: ["FT123"], "invoice_number": ["886900001583"]})
+    assert e.key_of(im, "IM").tolist() == ["RWF|2026-08-10|FT123|886900001583"]
 
 
 def test_ecobank_decisions_saved_with_a_cba_reference_still_match(tmp_path):
