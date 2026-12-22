@@ -24,6 +24,7 @@ Agreed safety rules (03/12/2026):
     - only the files directly in the bank's folder are looked at, and they only go into a month folder inside it
     - a file is moved and renamed, never deleted and never changed; its description says where it came from
     - a file that cannot be read as a statement of this bank stays where it is (listed in `left`)
+    - "~$..." files (Excel makes one while a statement is open, and the flow copies it) are ignored, 16/12/2026
     - the month folders are made with the person's own sign-in, so the service account owns nothing
 
     sort(robot, folders, folder_id, bank, today=None) -> Sorted
@@ -37,7 +38,7 @@ import pandas as pd
 
 import engine
 from integrations.google_drive import FOLDER_MIME, DriveError, DriveFile
-from services.drive_statements import REPLACED
+from services.drive_statements import REPLACED, is_excel_lock
 
 MONTH = "%Y-%m"                         # "2026-11"
 
@@ -83,7 +84,8 @@ def sort(robot, folders, folder_id: str, bank, today=None) -> Sorted:
     today = pd.Timestamp(today or pd.Timestamp.now()).normalize()
     out = Sorted()
     types = {f".{t}" for t in bank.FILE_TYPES}
-    loose = sorted((f for f in robot.list_children(folder_id) if f.mime != FOLDER_MIME), key=lambda f: f.modified)
+    loose = sorted((f for f in robot.list_children(folder_id) if f.mime != FOLDER_MIME and not is_excel_lock(f.name)),
+                   key=lambda f: f.modified)
     taken = {}                                      # month folder -> {name: file} already in it
     for f in loose:                                 # oldest first: a newer copy replaces an older one
         if Path(f.name).suffix.lower() not in types:

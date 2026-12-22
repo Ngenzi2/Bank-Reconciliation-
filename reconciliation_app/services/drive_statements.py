@@ -16,6 +16,7 @@ an uploaded file), never from its name; the files that cover a day of the period
 from __future__ import annotations
 
 import pickle
+import re
 import uuid
 import threading
 import time
@@ -44,11 +45,17 @@ class Picked:
     errors: list = field(default_factory=list)       # downloads that failed (plain words)
 
 
+def is_excel_lock(name: str) -> bool:
+    """16/12/2026: "~$..." = the small file Excel makes while a workbook is open (the flow puts the time before it:
+    "20261216-074516 ~$IREMBO_STATEMENTS_20261214.xlsx"). It is never a statement."""
+    return re.match(r"(\d{8}-\d{6} )?~\$", name.strip()) is not None
+
+
 def candidates(files: list, prefix: str = PREFIX) -> list:
     """The Drive files to consider: those whose name starts with the bank's prefix (any case; Ecobank: "IREMBO
     PAY"), not the folders' other files. 03/12/2026: no prefix (BPR, BK) = every file of the bank's types."""
     return [f for f in files if f.name.strip().upper().startswith(prefix.upper())
-            and REPLACED not in [p.strip() for p in f.folder.split("/")]]
+            and not is_excel_lock(f.name) and REPLACED not in [p.strip() for p in f.folder.split("/")]]
 
 
 def _load(path: Path) -> dict:

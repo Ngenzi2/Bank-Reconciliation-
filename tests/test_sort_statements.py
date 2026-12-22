@@ -159,6 +159,17 @@ def test_bk_takes_the_currency_of_the_file(monkeypatch):
     assert drive.items["u"].name == "BK_USD_2026-11-03_100081900004.csv" and folder_of(drive, "u") == "2026-11"
 
 
+def test_the_file_excel_makes_while_a_statement_is_open_is_ignored(monkeypatch):
+    monkeypatch.setattr(engine, "read_bank_file", fake_read)
+    names = ["20261216-074516 ~$IREMBO_STATEMENTS_20261214.xlsx", "~$nov 17.xlsx"]
+    drive = FakeDrive()
+    for name in names:
+        drive.add(name, name, BPR, "bad")
+    got = ss.sort(drive, drive, BPR, "BPR")
+    assert drive.moves == [] and got.left == []
+    assert ds.candidates([DriveFile(n, n) for n in names], "") == []
+
+
 def test_a_file_over_two_months_goes_where_most_of_its_days_are():
     assert ss.month_of("2026-07-28", "2026-08-31") == "2026-08"       # BK's August statement
     assert ss.month_of("2026-09-22", "2026-10-13") == "2026-10"
