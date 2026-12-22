@@ -159,6 +159,19 @@ def test_bk_takes_the_currency_of_the_file(monkeypatch):
     assert drive.items["u"].name == "BK_USD_2026-11-03_100081900004.csv" and folder_of(drive, "u") == "2026-11"
 
 
+def test_a_bk_workbook_of_every_account_is_named_so(monkeypatch):
+    """16/12/2026: never named after one account, or that account's own file would take its place."""
+    day = (pd.Timestamp("2026-12-11"),) * 2
+    accounts = list(engine.get_bank("BK").ACCOUNTS)
+
+    def named(some):
+        read = engine.UploadedFile("x", "bank", "d", pd.DataFrame(), "RWF, USD", *day, 1,
+                                   balances={"account": "", "accounts": {a: day for a in some}})
+        return ss.new_name(engine.get_bank("BK"), read, "20261216-074516 IREMBO_STATEMENTS_20261211.xlsx")
+    assert named(accounts) == "BK_all_accounts_2026-12-11.xlsx"
+    assert named(accounts[:2]) == "BK_100011900002_100081900003_2026-12-11.xlsx"
+
+
 def test_the_file_excel_makes_while_a_statement_is_open_is_ignored(monkeypatch):
     monkeypatch.setattr(engine, "read_bank_file", fake_read)
     names = ["20261216-074516 ~$IREMBO_STATEMENTS_20261214.xlsx", "~$nov 17.xlsx"]

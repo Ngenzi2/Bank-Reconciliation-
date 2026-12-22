@@ -363,6 +363,73 @@ def test_every_collection_account_needs_a_file():
         assert any(account in t and "optional" in t and not ok for ok, t in chk.lines)
 
 
+# ---- 16/12/2026: one workbook with a sheet per account ---------------------------------------------------------------
+EUR, GBP, RWF2 = "100081900005", "100081900006", "100011900002"
+USD_ROWS = [("20260803", YACU, "FTUS1", 40, 0, "BK YACU BILL PAYMENT IREMBO :  / 886000000021 Irembo bill"),
+            ("20260803", YACU, "FTUS2", 60, 0, "BK YACU BILL PAYMENT IREMBO :  / 886000000022 Irembo bill")]
+USD_PAYS = [("886000000021", 40, "USD", "2026-08-03 10:00:00", "BK", "FTUS1", "SETTLED"),
+            ("886000000022", 60, "USD", "2026-08-03 11:00:00", "BK", "FTUS2", "SETTLED")]
+ALL = "IREMBO_STATEMENTS_20260803.xlsx"
+
+
+def workbook(sheets):
+    """[(sheet name, statement bytes or None for an empty sheet)] -> .xlsx bytes."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    for title, content in sheets:
+        ws = wb.create_sheet(title)
+        for line in (content or b"").decode().splitlines():
+            ws.append(line.split(","))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def all_accounts(rwf=ROWS, usd=USD_ROWS):
+    return [(RWF, statement(rwf)), (GBP, statement([], GBP, "GBP")), (EUR, statement([], EUR, "EUR")),
+            (RWF2, statement([], RWF2)), (USD, statement(usd, USD, "USD"))]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_every_sheet_of_a_workbook_is_read_in_any_order(order):
+    f = read(workbook(all_accounts()[::order]), name=ALL)
+    assert f.data.groupby(["AccountNumber", "Currency"]).size().to_dict() == {(RWF, "RWF"): len(ROWS), (USD, "USD"): 2}
+    assert f.rows == len(ROWS) + 2 and f.other_credits == 3 and f.currency == "RWF, USD, EUR, GBP"
+    assert set(f.balances["accounts"]) == set(bk.ACCOUNTS)             # also the accounts with no movement that day
+
+
+def test_one_workbook_gives_the_figures_of_one_file_per_account(tmp_path):
+    pays = e.read_payment_file("p.csv", payments(PAYS + USD_PAYS), "BK")
+    one = read(workbook(all_accounts()), name=ALL)
+    apart = [read(content, name=f"{account}.csv") for account, content in all_accounts()]
+    got = []
+    for i, files in enumerate(([one], apart, [one, *apart])):          # both kinds together: each row counts once
+        res = e.run(tmp_path / f"base{i}", WEEK, [*files, pays], require_review=False, bank="BK",
+                    report_dir=tmp_path / f"r{i}")
+        got.append({title: counts(res, title) for title in res.blocks[0][2]})
+    assert got[0] == got[1] == got[2]
+    assert any(c.get("USD") == 2 for c in got[0].values())
+
+
+def test_one_workbook_covers_every_account():
+    files = [read(workbook(all_accounts(ROWS[:-1])), name=ALL), e.read_payment_file("p.csv", payments(PAYS), "BK")]
+    chk = e.check_period(e.make_period("day", "2026-08-03"), files, "BK", today="2026-11-04")
+    assert chk.blocking == [] and not any("no file" in t for _, t in chk.lines)
+    files[0] = read(workbook(all_accounts(ROWS[:-1])[:-1]), name=ALL)           # the USD sheet is not there: said
+    chk = e.check_period(e.make_period("day", "2026-08-03"), files, "BK", today="2026-11-04")
+    assert [USD in b for b in chk.blocking] == [True]
+
+
+def test_other_sheets_are_left_out_but_an_account_that_cannot_be_read_stops_the_file():
+    notes = b"My notes,1\nTotal,2"
+    f = read(workbook([("Notes", notes), (RWF, statement(ROWS)), ("Sheet3", None)]), name=ALL)
+    assert f.rows == len(ROWS) and f.currency == "RWF" and f.balances["account"] == RWF
+    with pytest.raises(e.ReconError, match=f"sheet {USD}: this is not a BK statement"):
+        read(workbook([(RWF, statement(ROWS)), (USD, notes)]), name=ALL)
+    with pytest.raises(e.ReconError, match="the file is empty"):
+        read(workbook([("Sheet1", None)]), name=ALL)
+
+
 def test_the_invoice_after_a_bar_in_the_narration_is_found():
     """11/11/2026: BK's October 2026 files write "BK YACU BILL PAYMENT IREMBO | 886900002612 Irembo bill" (a "|", no
     "/"), and the Source in capitals: the invoice is still cut from the Narration."""

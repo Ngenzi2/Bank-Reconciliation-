@@ -9,6 +9,7 @@ month folders:
     BPR / 2026-11 / BPR_RWF_2026-11-17.xls
     BPR / 2026-08 / BPR_RWF_2026-08-14_to_2026-08-17.xlsx
     BK / 2026-11 / BK_RWF_2026-11-01_100081900003.csv            (BK: one file per account, two RWF accounts)
+    BK / 2026-12 / BK_all_accounts_2026-12-11.xlsx               (16/12/2026: BK's workbook with a sheet per account)
 
 A file over two months goes in the month that holds most of its days (BK's August statement starts on 28 July).
 
@@ -60,11 +61,17 @@ def month_of(first, last) -> str:
 
 def new_name(bank, read, old_name: str) -> str:
     """"BPR_RWF_2026-11-17.xls": the bank, its currency (BPR: "USD" in the name, as the app reads it; else the
-    file's own currency), the days inside the file, the account when the file has one (BK) and the same extension."""
+    file's own currency), the days inside the file, the account when the file has one (BK) and the same extension.
+    BK's workbook of several accounts: "BK_all_accounts_2026-12-11.xlsx" (some of the 5 only: their numbers)."""
     first, last = (pd.Timestamp(d) for d in (read.first, read.last))
     days = f"{first:%Y-%m-%d}" if first == last else f"{first:%Y-%m-%d}_to_{last:%Y-%m-%d}"
+    balances = getattr(read, "balances", None) or {}
+    accounts = balances.get("accounts") or {}
+    if bank.CODE == "BK" and len(accounts) > 1:
+        which = "all_accounts" if set(accounts) == set(bank.ACCOUNTS) else "_".join(sorted(accounts))
+        return f"{bank.CODE}_{which}_{days}" + Path(old_name).suffix.lower()
     currency = read.currency or ("USD" if "USD" in old_name.upper() else "RWF")
-    account = (getattr(read, "balances", None) or {}).get("account")
+    account = balances.get("account")
     return f"{bank.CODE}_{currency}_{days}" + (f"_{account}" if account else "") + Path(old_name).suffix.lower()
 
 

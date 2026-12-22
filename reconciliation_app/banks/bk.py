@@ -18,7 +18,11 @@ The BK statement (the files BK sends for each Irembo collection account, .csv or
       RECORDNUM / ACCOUNT_CURRENCY).
     - RECTYPE: H1BKI = opening balance, D1BKIGRW = a movement, F1BKI = closing balance. Only the D1 rows are
       movements (fix 1: the notebook counted H1/F1 too).
-    - one file = one account = one currency; only the 5 Irembo collection accounts are accepted (ACCOUNTS).
+    - one sheet = one account = one currency; only the 5 Irembo collection accounts are accepted (ACCOUNTS).
+    - 16/12/2026: BK sends either one file per account, or one workbook with a sheet per account
+      (IREMBO_STATEMENTS_<YYYYMMDD>.xlsx). Every sheet is read, in any order, and both kinds can be used together (the
+      same row in two files counts once). An empty sheet, or one that is not a statement, is left out; a sheet named
+      after an account that cannot be read stops the file with a message.
     - a file opened and saved in Excel loses the long numbers (1.00E+11). 16/11/2026: when its name still has the
       whole account number (and it is that number, rounded), the file is read with the account of its name; its
       ProcessingDateTime is lost (shown empty; the SLA uses the ValueDate). Otherwise it is refused with a plain
@@ -195,21 +199,40 @@ def _rounded(text: str, account: str) -> bool:
     return float(round(int(account), len(kept) - len(account))) == value
 
 
-def _table(content, name: str, excel_engine):
-    """The file as text cells, with the header row found (the first row that has RECTYPE)."""
+def _sheets(content, name: str, excel_engine) -> list:
+    """[(name used in the messages, cells as text)]: one for a .csv, one per sheet with cells for a workbook."""
     data = io.BytesIO(content) if isinstance(content, (bytes, bytearray)) else content
     try:
         if name.lower().endswith(".csv"):
-            raw = pd.read_csv(data, header=None, dtype=str, keep_default_na=False, encoding_errors="replace")
-        else:
-            raw = pd.read_excel(data, header=None, dtype=str, engine=excel_engine)
+            return [(name, pd.read_csv(data, header=None, dtype=str, keep_default_na=False,
+                                       encoding_errors="replace"))]
+        sheets = pd.read_excel(data, sheet_name=None, header=None, dtype=str, engine=excel_engine)
     except Exception:
         raise ValueError(f"{name}: this file cannot be opened as a BK statement (.csv or .xlsx).") from None
+    sheets = {title: raw for title, raw in sheets.items() if raw.notna().any(axis=None)}
+    if len(sheets) > 1:
+        kept = {title: raw for title, raw in sheets.items()
+                if _header_row(raw) is not None or re.fullmatch(r"\d{12}", str(title).strip())}
+        sheets = kept or sheets
+    if len(sheets) == 1:
+        return [(name, raw) for raw in sheets.values()]
+    return [(f"{name}, sheet {title}", raw) for title, raw in sheets.items()]
+
+
+def _header_row(raw: pd.DataFrame):
+    """The first row (of the first 20) that has RECTYPE, or None."""
+    for idx, row in raw.head(20).iterrows():
+        if any(re.sub(r"[^a-z]", "", str(v).lower()) == "rectype" for v in row):
+            return idx
+    return None
+
+
+def _table(raw: pd.DataFrame, name: str) -> pd.DataFrame:
+    """A sheet's rows under its header row."""
     raw = raw.fillna("").astype(str).apply(lambda col: col.str.strip())
-    is_header = raw.head(20).apply(lambda r: any(re.sub(r"[^a-z]", "", v.lower()) == "rectype" for v in r), axis=1)
-    if not is_header.any():
+    header_idx = _header_row(raw)
+    if header_idx is None:
         raise ValueError(f"{name}: this is not a BK statement (no RECTYPE column).")
-    header_idx = is_header.idxmax()
     columns = [_NAMES.get(re.sub(r"[^a-z]", "", v.lower()), v) for v in raw.loc[header_idx]]
     body = raw.loc[header_idx + 1:].copy()
     body.columns = columns
@@ -221,9 +244,30 @@ def _table(content, name: str, excel_engine):
 
 def read_statement(content: bytes, name: str, excel_engine=None):
     """Return (rows, other_credits, info): every movement (D1 row) as text plus Currency, the number of credits that
-    are not Irembo bill payments, and info (currency, the days covered, the account in "balances"). Raise ValueError
-    with a plain message when the file is not a BK statement of one of the 5 collection accounts."""
-    body = _table(content, name, excel_engine)
+    are not Irembo bill payments, and info (currency, the days covered, the accounts in "balances"). Raise ValueError
+    with a plain message when the file is not a BK statement of the 5 collection accounts."""
+    sheets = _sheets(content, name, excel_engine)
+    if not sheets:
+        raise ValueError(f"{name}: this is not a BK statement (the file is empty).")
+    read = [_read_account(raw, label) for label, raw in sheets]
+    if len(read) == 1:
+        return read[0]
+    accounts = {}                                          # account -> (first day, last day) of its own sheet(s)
+    for _, _, info in read:
+        for account, (first, last) in info["balances"]["accounts"].items():
+            a, b = accounts.get(account, (first, last))
+            accounts[account] = (min(a, first), max(b, last))
+    info = {"currency": ", ".join(c for c in CURRENCIES if c in {ACCOUNTS[a] for a in accounts}),
+            "date_from": None, "date_to": None, "first": min(a for a, _ in accounts.values()),
+            "last": max(b for _, b in accounts.values()),
+            "balances": {"account": next(iter(accounts)) if len(accounts) == 1 else "", "accounts": accounts,
+                         "name": name}}
+    return pd.concat([rows for rows, _, _ in read], ignore_index=True), sum(n for _, n, _ in read), info
+
+
+def _read_account(raw: pd.DataFrame, name: str):
+    """(rows, other_credits, info) of one account: a .csv or one sheet of a workbook."""
+    body = _table(raw, name)
     rectype = body["RECTYPE"].str.upper()
     data = body[rectype.str.startswith("D1")].copy()
     if data.empty and not rectype.str.startswith(("H1", "F1")).any():
@@ -238,7 +282,7 @@ def read_statement(content: bytes, name: str, excel_engine=None):
         raise ValueError(f"{name}: the account number reads {sorted(accounts)[0]}: the file was opened and saved in "
                          "Excel, which changes the long numbers. Upload the file as downloaded from BK.")
     if len(accounts) != 1:
-        raise ValueError(f"{name}: a BK statement must be for one account; this file has "
+        raise ValueError(f"{name}: a BK statement must have one account per sheet; this one has "
                          f"{len(accounts) or 'no'} account number(s).")
     account = accounts.pop()
     currencies = set(body.loc[rectype.str.match(r"^(H1|D1|F1)"), "Currency"].str.upper()) - {""}
@@ -271,7 +315,7 @@ def read_statement(content: bytes, name: str, excel_engine=None):
         raise ValueError(f"{name}: no date inside the file (BookingDate / ValueDate), so the days it covers are "
                          "unknown.")
     info = {"currency": currency, "date_from": None, "date_to": None, "first": dates.min(), "last": dates.max(),
-            "balances": {"account": account, "name": name}}
+            "balances": {"account": account, "accounts": {account: (dates.min(), dates.max())}, "name": name}}
     return data.reset_index(drop=True), other_credits, info
 
 
@@ -558,16 +602,16 @@ def review_reasons(rows: pd.DataFrame) -> pd.Series:
 
 
 def check_files(statements: list) -> tuple:
-    """(days covered, lines, blocking): the files of each of the 5 accounts. An account with no file blocks the run
-    (the notebook always reconciles the 5), but GBP and the second RWF account (OPTIONAL_ACCOUNTS) only warn; a day
-    with no file only warns (a day may have had no movement)."""
+    """(days covered, lines, blocking): the days of each of the 5 accounts, whatever file they are in. An account with
+    no file blocks the run (the notebook always reconciles the 5), but GBP and the second RWF account
+    (OPTIONAL_ACCOUNTS) only warn; a day with no file only warns (a day may have had no movement)."""
     covered, lines, blocking = set(), [], []
     per_account = {}
     for f in statements:
-        days = set(pd.date_range(f.first, f.last))
-        covered |= days
-        account = (getattr(f, "balances", None) or {}).get("account", "")
-        per_account.setdefault(account, set()).update(days)
+        for account, (first, last) in ((getattr(f, "balances", None) or {}).get("accounts") or {}).items():
+            days = set(pd.date_range(first.normalize(), last.normalize()))
+            covered |= days
+            per_account.setdefault(account, set()).update(days)
     if not covered:
         return covered, lines, blocking
     every_day = set(pd.date_range(min(covered), max(covered)))
