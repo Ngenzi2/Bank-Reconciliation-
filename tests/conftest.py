@@ -21,6 +21,8 @@ def isolated_secrets(tmp_path, monkeypatch):
     monkeypatch.setenv("BANK_RECON_SLACK_WEBHOOK_FILE", str(secrets / "slack-webhook.txt"))   # never the real channel
     monkeypatch.setenv("IM_RECON_BASE", str(tmp_path / "base"))
     import config
+    for name in [*config.SECRET_ENV.values(), "BANK_RECON_SLACK_WEBHOOK"]:   # 18/12/2026: never the .env of Docker
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "no-drive-settings.toml")
     monkeypatch.setattr(config.load, "__defaults__", (tmp_path / "no-drive-settings.toml", None))
     return secrets

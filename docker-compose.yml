@@ -8,17 +8,15 @@ services:
     image: bank-reconciliation
     ports:
       - "127.0.0.1:${RECON_PORT:-8501}:8501"
+    # settings and secrets come from .env (python reconciliation_app/docker_env.py writes it): no secret file is
+    # brought into the container and none is in the image
+    env_file: .env
     environment:
       TZ: Africa/Kigali
       BANK_RECON_APP_SETTINGS: /app/output/app_settings.json
-      BANK_RECON_OAUTH_CLIENT: ${RECON_OAUTH_CLIENT:-/home/app/.config/bank-reconciliation/oauth-client.json}
-      BANK_RECON_SORTER_CREDENTIALS: ${RECON_ROBOT_KEY:-}
     volumes:
-      - ./output:/app/output
-      - ./drive_settings.toml:/app/drive_settings.toml:ro
-      - ${RECON_SECRETS_DIR:-~/.config/bank-reconciliation}:/home/app/.config/bank-reconciliation
-      - ${RECON_SECRET_FOLDER:-./secrets}:/secret:ro
-      - ${RECON_DATA_DIR:-../data}:/data:ro
+      - ./output:/app/output                       # the app's own data (caches, settings), kept when it is rebuilt
+      - ${RECON_DATA_DIR:-../data}:/data:ro         # the local statement and export folders, read-only
     restart: unless-stopped
 
   test:

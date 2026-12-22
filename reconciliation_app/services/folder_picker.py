@@ -61,6 +61,9 @@ def browse_folder(title: str, start: str = "") -> tuple[str | None, str | None]:
     closed or cancelled; (None, error) when the window could not be opened at all."""
     if start and not Path(start).expanduser().is_dir():
         start = ""                                # a typed path that does not (yet) exist: open with no default
+    if platform.system() == "Linux" and not os.environ.get("DISPLAY"):
+        return None, ("There is no folder window when the app runs in Docker: your data folder is /data "
+                      "(for example /data/Ecobank).")
     try:
         if platform.system() == "Darwin":
             return _browse_macos(title, start)

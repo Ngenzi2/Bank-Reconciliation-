@@ -9,6 +9,8 @@ Signing in (config.py, auth):
     oauth            (default) as you: sign_in() opens Google's consent page in the browser of this computer once;
                      the token is saved outside the project (token_file, readable only by you) and renewed
                      automatically. Permissions asked: only OAUTH_SCOPES (see below). sign_out() removes it.
+                     18/12/2026: or the sign-in is given in the environment (Docker's .env: refresh token, client ID
+                     and secret); it is then renewed in memory only and nothing is written.
     service_account  the service-account key (credentials_file): reads shared folders; it cannot create files in a
                      My Drive folder (no storage of its own), so it needs a Shared Drive to save reports.
 
@@ -121,8 +123,43 @@ def _granted(scope) -> set:
     return set(scope.split()) if isinstance(scope, str) else set(scope or [])
 
 
+_ENV_CREDS = {}                         # the sign-in given in the environment, renewed in memory: {refresh token: creds}
+
+
+def _env_credentials(settings):
+    """18/12/2026: the sign-in of the environment (Docker's .env). Renewed in memory only; no file is written."""
+    creds = _ENV_CREDS.get(settings.google_refresh_token)
+    if creds is not None and creds.valid:
+        return creds
+    try:
+        from google.auth.exceptions import RefreshError, TransportError
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+    except ImportError:
+        raise DriveError("The Google sign-in libraries are not installed.") from None
+    creds = Credentials(None, refresh_token=settings.google_refresh_token, client_id=settings.oauth_client_id,
+                        client_secret=settings.oauth_client_secret, token_uri="https://oauth2.googleapis.com/token",
+                        scopes=OAUTH_SCOPES)
+    try:
+        creds.refresh(Request())
+    except RefreshError:
+        raise NotSignedIn("The Google sign-in in the .env file has expired or was revoked: make a new one "
+                          "(python reconciliation_app/docker_env.py).") from None
+    except TransportError:
+        raise DriveError("Google could not be reached to renew the sign-in. Check the internet connection.") from None
+    missing = set(OAUTH_SCOPES) - _granted(creds.granted_scopes or OAUTH_SCOPES)
+    if missing:
+        raise NotSignedIn("The Google sign-in in the .env file does not include the permissions the app needs ("
+                          + ", ".join(sorted(s.rsplit("/", 1)[-1] for s in missing)) + ").")
+    _ENV_CREDS.clear()
+    _ENV_CREDS[settings.google_refresh_token] = creds
+    return creds
+
+
 def load_oauth_credentials(settings):
     """Your saved sign-in, renewed when it has expired. NotSignedIn when there is none or Google refuses it."""
+    if settings.sign_in_from_env:
+        return _env_credentials(settings)
     token = settings.token_file
     if not token.is_file():
         raise NotSignedIn("Not signed in to Google Drive. " + SIGN_IN_AGAIN.replace("Sign in again", "Sign in"))
@@ -271,6 +308,24 @@ class DriveClient:
         except Exception:                               # never repeat the file's content in the message
             raise DriveError(f"The credentials file at {path} could not be used. Check that it is the "
                              "service-account JSON key downloaded from Google Cloud.") from None
+        return cls(_build(creds), mode="service_account")
+
+    @classmethod
+    def connect_robot(cls, settings) -> "DriveClient":
+        """The service account that files the statements by month: its key from the environment (BANK_RECON_SORTER_KEY,
+        the JSON in base64, 18/12/2026) or from its file (sorter_credentials_file)."""
+        if not settings.sorter_key:
+            return cls.connect_service_account(settings.sorter_credentials_file)
+        try:
+            import base64
+            from google.oauth2 import service_account
+            info = json.loads(base64.b64decode(settings.sorter_key))
+            creds = service_account.Credentials.from_service_account_info(info, scopes=SERVICE_ACCOUNT_SCOPES)
+        except ImportError:
+            raise DriveError("The Google Drive libraries are not installed.") from None
+        except Exception:                               # never repeat the key in the message
+            raise DriveError("BANK_RECON_SORTER_KEY could not be used: it must be the robot's JSON key in base64 "
+                             "(python reconciliation_app/docker_env.py writes it).") from None
         return cls(_build(creds), mode="service_account")
 
     @property

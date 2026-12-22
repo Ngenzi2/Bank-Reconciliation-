@@ -935,6 +935,14 @@ def drive_client():
     problems = settings.problems()
     if problems:
         return None, " ".join(problems)
+    if settings.is_oauth and settings.sign_in_from_env:      # 18/12/2026: the sign-in of Docker's .env
+        if not isinstance(state.get("drive"), DriveClient) or state.get("drive_key") != "env":
+            try:
+                state.drive, state.drive_key = DriveClient.connect(settings), "env"
+            except DriveError as err:
+                state.drive, state.drive_key = None, None
+                return None, str(err)
+        return state.drive, None
     # OAuth: the saved sign-in (token); service account: its key. A new file = connect again.
     secret = settings.token_file if settings.is_oauth else settings.credentials_file
     if not secret.is_file():
@@ -1828,11 +1836,10 @@ def statements_from_drive(end):
     if state.get("drive_stmt_key") != key:
         # 03/12/2026: BPR / BK - the new files of the folder are first filed by month (services/sort_statements.py),
         # by the service account the team shared on those folders only; no key set = nothing is moved
-        robot_key = config.load().sorter_credentials_file
+        settings = config.load()
         before = None
-        if engine.option(bank, "DRIVE_SORT", False) and robot_key:
-            before = lambda client: sort_statements.sort(DriveClient.connect_service_account(robot_key), client,
-                                                         folder, bank)
+        if engine.option(bank, "DRIVE_SORT", False) and settings.has_robot:
+            before = lambda client: sort_statements.sort(DriveClient.connect_robot(settings), client, folder, bank)
         # 27/10/2026: read in the background - the page is drawn at once and stays usable (e.g. another bank can be
         # chosen straight away); this card shows the loader, the files come when the reading is done
         job = drive_statements.start_job(key, lambda: DriveClient.connect(config.load()), folder, bank, period.start,
@@ -4046,7 +4053,9 @@ def drive_panel():
             st.caption(problem)
         else:
             st.caption(f"❌ {problem}")
-        if drive_cfg.is_oauth:
+        if drive_cfg.is_oauth and drive_cfg.sign_in_from_env:
+            st.caption("The sign-in comes from the .env file: it is changed there, not here.")
+        elif drive_cfg.is_oauth:
             if client is None and st.button("Sign in with Google", type="primary", width="stretch",
                                             key="drive_sign_in"):
                 try:
@@ -4092,13 +4101,17 @@ def slack_panel():
     hook = slack.load_webhook()
     if hook:
         st.caption(f"✅ Messages go to **{slack.masked(hook)}**")
-    else:
+    if slack.from_env():                        # 18/12/2026: Docker's .env holds it
+        st.caption("The webhook comes from the .env file: it is changed there, not here." if hook else
+                   "❌ BANK_RECON_SLACK_WEBHOOK in the .env file is not a Slack webhook URL.")
+    elif not hook:
         st.caption("Not set up: paste the Incoming Webhook URL of the Slack channel. It is kept on this "
                    "computer only (outside the project folder) and is never shown again.")
-    new_hook = st.text_input("Replace the webhook URL" if hook else "Slack webhook URL", type="password",
-                             key="slack_settings_url", placeholder="https://hooks.slack.com/services/…")
-    if st.button("Save webhook", type="primary", width="stretch", key="slack_settings_save",
-                 disabled=not new_hook):
+    new_hook = "" if slack.from_env() else st.text_input(
+        "Replace the webhook URL" if hook else "Slack webhook URL", type="password", key="slack_settings_url",
+        placeholder="https://hooks.slack.com/services/…")
+    if not slack.from_env() and st.button("Save webhook", type="primary", width="stretch", key="slack_settings_save",
+                                          disabled=not new_hook):
         try:
             slack.save_webhook(new_hook)
             state.slack_checks = []
@@ -4116,7 +4129,7 @@ def slack_panel():
                 state.slack_checks = [(True, "Test message sent: check the channel.")]
             except slack.SlackError as err:
                 state.slack_checks = [(False, str(err))]
-        if s2.button("Remove", width="stretch", key="slack_settings_remove",
+        if not slack.from_env() and s2.button("Remove", width="stretch", key="slack_settings_remove",
                      help="Forget this webhook (messages cannot be sent until a new one is saved)"):
             state.slack_confirm_remove = True
         if state.get("slack_confirm_remove"):

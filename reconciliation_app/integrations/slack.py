@@ -6,6 +6,7 @@ it can post to the channel): it is kept in its own file outside the project fold
 computer's user, and it is never shown in full (masked()).
 
     webhook file   ~/.config/bank-reconciliation/slack-webhook.txt   (or the path in BANK_RECON_SLACK_WEBHOOK_FILE)
+    18/12/2026: or the URL itself in BANK_RECON_SLACK_WEBHOOK (Docker's .env); it is then changed there, not in the app
 
     save_webhook()  keep a new webhook URL          load_webhook()  the URL, or None
     remove_webhook() forget it (Settings → Slack in the side panel)
@@ -33,7 +34,15 @@ def webhook_file() -> Path:
     return Path(os.environ.get("BANK_RECON_SLACK_WEBHOOK_FILE") or config.SECRETS_DIR / "slack-webhook.txt")
 
 
+def from_env() -> bool:
+    """The webhook is given in the environment (Docker's .env)."""
+    return bool(os.environ.get("BANK_RECON_SLACK_WEBHOOK", "").strip())
+
+
 def load_webhook() -> str | None:
+    if from_env():
+        url = os.environ["BANK_RECON_SLACK_WEBHOOK"].strip()
+        return url if url.startswith(PREFIX) else None
     path = webhook_file()
     try:
         url = path.read_text(encoding="utf-8").strip()

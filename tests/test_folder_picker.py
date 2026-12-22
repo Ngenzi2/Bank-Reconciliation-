@@ -65,3 +65,10 @@ def test_a_file_replaced_with_new_content_is_read_again(tmp_path):
     _write(tmp_path / "export.csv", b"a longer export")
     now = fp.listing(tmp_path, ["csv"])
     assert [p.name for p, stamp in now.items() if before.get(p) != stamp] == ["export.csv"]
+
+
+def test_no_folder_window_in_docker(monkeypatch):
+    monkeypatch.setattr(fp.platform, "system", lambda: "Linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    path, error = fp.browse_folder("Choose the folder")
+    assert path is None and "/data" in error

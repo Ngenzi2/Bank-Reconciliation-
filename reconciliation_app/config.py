@@ -29,12 +29,19 @@ Each setting is taken from (first found):
     gt_statements_folder_id   BANK_RECON_GT_FOLDER_ID          (none) the GT Bank statements folder (one folder per month)
     sorter_credentials_file   BANK_RECON_SORTER_CREDENTIALS    (none) key of the service account that files new BPR / BK / GT
                                                                statements by month (shared on those folders only)
+
+18/12/2026: the secrets can also be given as environment variables, never in drive_settings.toml (Docker: in the
+.env file, written by docker_env.py). When they are set, no secret file is needed.
+    BANK_RECON_GOOGLE_REFRESH_TOKEN   your Google sign-in (with the two below; "Sign in with Google" is then hidden)
+    BANK_RECON_OAUTH_CLIENT_ID        the OAuth client's ID
+    BANK_RECON_OAUTH_CLIENT_SECRET    the OAuth client's secret
+    BANK_RECON_SORTER_KEY             the robot's key, the JSON file in base64 (in place of sorter_credentials_file)
 """
 from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -56,6 +63,10 @@ ENV = {"auth": "BANK_RECON_AUTH",
        "im_statements_folder_id": "BANK_RECON_IM_FOLDER_ID",
        "gt_statements_folder_id": "BANK_RECON_GT_FOLDER_ID",
        "sorter_credentials_file": "BANK_RECON_SORTER_CREDENTIALS"}
+SECRET_ENV = {"google_refresh_token": "BANK_RECON_GOOGLE_REFRESH_TOKEN",     # 18/12/2026: read from the environment only
+              "oauth_client_id": "BANK_RECON_OAUTH_CLIENT_ID",
+              "oauth_client_secret": "BANK_RECON_OAUTH_CLIENT_SECRET",
+              "sorter_key": "BANK_RECON_SORTER_KEY"}
 
 
 @dataclass(frozen=True)
@@ -73,10 +84,24 @@ class DriveSettings:
     auth: str = "oauth"
     oauth_client_file: Path = DEFAULT_OAUTH_CLIENT   # the OAuth "Desktop app" client (auth = oauth)
     token_file: Path = DEFAULT_TOKEN                 # your sign-in, written by "Sign in with Google"
+    # 18/12/2026: the secrets given as environment variables (repr=False: never printed with the settings)
+    google_refresh_token: str = field(default="", repr=False)
+    oauth_client_id: str = field(default="", repr=False)
+    oauth_client_secret: str = field(default="", repr=False)
+    sorter_key: str = field(default="", repr=False)
 
     @property
     def is_oauth(self) -> bool:
         return self.auth == "oauth"
+
+    @property
+    def sign_in_from_env(self) -> bool:
+        """The Google sign-in comes from the environment (Docker's .env), not from token_file."""
+        return bool(self.google_refresh_token and self.oauth_client_id and self.oauth_client_secret)
+
+    @property
+    def has_robot(self) -> bool:
+        return bool(self.sorter_key or self.sorter_credentials_file)
 
     def problems(self) -> list:
         """What is missing in the settings, in plain words (empty = ready). Not being signed in yet is not a
@@ -84,7 +109,7 @@ class DriveSettings:
         out = [self.error] if self.error else []
         if self.auth not in AUTH_MODES:
             out.append(f"Unknown auth '{self.auth}' (use 'oauth' or 'service_account').")
-        elif self.is_oauth and not self.oauth_client_file.is_file():
+        elif self.is_oauth and not self.sign_in_from_env and not self.oauth_client_file.is_file():
             out.append(f"No OAuth client file at {self.oauth_client_file}.")
         elif not self.is_oauth and not self.credentials_file.is_file():
             out.append(f"No credentials file at {self.credentials_file}.")
@@ -120,7 +145,8 @@ def load(settings_file: Path = SETTINGS_FILE, env=None) -> DriveSettings:
                          sorter_credentials_file=get("sorter_credentials_file"), error=error,
                          auth=get("auth", "oauth").lower(),
                          oauth_client_file=path("oauth_client_file", DEFAULT_OAUTH_CLIENT),
-                         token_file=path("token_file", DEFAULT_TOKEN))
+                         token_file=path("token_file", DEFAULT_TOKEN),
+                         **{key: str(env.get(name) or "").strip() for key, name in SECRET_ENV.items()})
 
 
 def load_admins(settings_file: Path = SETTINGS_FILE, env=None) -> set:

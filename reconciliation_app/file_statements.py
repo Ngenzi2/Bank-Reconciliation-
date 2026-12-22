@@ -38,11 +38,11 @@ def already_said() -> set:
 
 def main() -> None:
     settings = config.load()
-    if not settings.sorter_credentials_file:
+    if not settings.has_robot:
         write(["not filed: no sorter_credentials_file in drive_settings.toml"])
         return
     try:
-        robot = DriveClient.connect_service_account(settings.sorter_credentials_file)
+        robot = DriveClient.connect_robot(settings)
         mine = DriveClient.connect(settings)
     except Exception as err:
         write([f"not filed: {err}"])
