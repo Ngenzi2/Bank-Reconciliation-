@@ -1,10 +1,10 @@
 """
-Files the new BPR and BK statements on Google Drive by month (services/sort_statements.py), without opening the
+Files the new BPR, BK and GT Bank statements on Google Drive by month (services/sort_statements.py), without opening the
 app. Run every 30 minutes by the computer's task scheduler (03/12/2026); safe to run by hand at any time:
 
     python reconciliation_app/file_statements.py
 
-Needs the same settings as the app (drive_settings.toml): the BPR / BK folders, the service account key
+Needs the same settings as the app (drive_settings.toml): the BPR / BK / GT Bank folders, the service account key
 (sorter_credentials_file) and a Google sign-in. What it moved, and any problem, is written to
 output/file_statements.log. A file it cannot read is left where it is and is not written again each time.
 """
@@ -18,7 +18,8 @@ from integrations.google_drive import DriveClient
 from services import sort_statements
 
 LOG = Path(__file__).resolve().parent.parent / "output" / "file_statements.log"
-BANKS = {"BPR": "bpr_statements_folder_id", "BK": "bk_statements_folder_id"}
+BANKS = {"BPR": "bpr_statements_folder_id", "BK": "bk_statements_folder_id",
+         "GT": "gt_statements_folder_id"}
 
 
 def write(lines: list) -> None:

@@ -170,6 +170,10 @@ Old BPR statements (.xls) need the `xlrd` package (installed by *Setup (run once
 I&M works the same way in the app: set `im_statements_folder_id` to **Bank Statements → I&M**. Its statements are
 already kept by currency and month there, so the app only reads them and moves nothing.
 
+GT Bank is read and filed like BPR and BK: set `gt_statements_folder_id` to **Bank Statements → GT Bank** and share
+that folder with the filing service account. The statement is the bank website's *Account Statement*, exported as
+EXCEL, exactly as downloaded (a file saved again from Excel cannot be read).
+
 ## Developer notes
 
 The main logic is split across the application files:

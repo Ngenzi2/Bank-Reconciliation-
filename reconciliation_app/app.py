@@ -1511,7 +1511,7 @@ def slack_send_card(text: str, report_name: str, link, note: str = "", key: str 
 
 # 01/12/2026: the banks' logos (assets/), shown before their names on the Dashboard ("Ecobank + BK + Cards")
 BANK_LOGOS = {"BK": "Bk.png", "ECO": "Ecobank.jpeg", "BPR": "bpr.jpeg", "BOA": "BOF.png", "IM": "I&M.jpeg",
-              "CARD": "Card.jpg"}
+              "CARD": "Card.jpg", "GT": "gt.png"}
 
 
 @st.cache_resource(show_spinner=False)
@@ -2424,7 +2424,7 @@ if viewing:
 # =====================================================================================================================
 
 BANK_COLORS = {"IM": BRAND, "ECO": "#5FAF3C", "BOA": "#2B8A99",       # I&M dark teal, Ecobank green, BOA light teal,
-               "BPR": "#C77D2E", "BK": "#2F6DB5"}                      # BPR orange (28/10/2026), BK blue
+               "BPR": "#C77D2E", "BK": "#2F6DB5", "GT": "#7A5BA6"}     # BPR orange (28/10/2026), BK blue, GT Bank purple
 
 
 def bank_color(code):

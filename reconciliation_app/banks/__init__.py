@@ -13,6 +13,7 @@ engine.py. The app checks every bank file at start-up and says exactly what is m
     cards.py     Card payments (30/11/2026: the card gateways' exports play the part of the statement)
     bk.py        Bank of Kigali (the BK notebook's rules; 5 collection accounts, 4 currencies; card payments and bank
                  transfers counted but not reviewed; 5 extra report sheets)
+    gt.py        GT Bank    (works like I&M; the bank's export is a web page named .xls; one account per currency)
 
 To add a bank
     1. copy im.py to a new file (e.g. bk.py)
@@ -26,13 +27,13 @@ CONTENTS
     3. Optional settings (OPTIONAL): leave them out to work like I&M
     4. Checking the bank files at start-up
 """
-from . import bk, boa, bpr, cards, ecobank, im
+from . import bk, boa, bpr, cards, ecobank, gt, im
 
 
 # =====================================================================================================================
 # 1. ACTIVE BANKS
 # =====================================================================================================================
-ACTIVE = [im, ecobank, boa, bpr, bk, cards]     # the first one is the default; cards (30/11/2026): the card gateways
+ACTIVE = [im, ecobank, boa, bpr, bk, gt, cards]     # the first one is the default; cards (30/11/2026): the card gateways
 
 
 # =====================================================================================================================

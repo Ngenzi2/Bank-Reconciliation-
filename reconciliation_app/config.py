@@ -26,8 +26,9 @@ Each setting is taken from (first found):
     bpr_statements_folder_id  BANK_RECON_BPR_FOLDER_ID         (none) the BPR statements folder (one folder per month)
     bk_statements_folder_id   BANK_RECON_BK_FOLDER_ID          (none) the BK statements folder (one folder per month)
     im_statements_folder_id   BANK_RECON_IM_FOLDER_ID          (none) the I&M statements folder (currency / month)
-    sorter_credentials_file   BANK_RECON_SORTER_CREDENTIALS    (none) key of the service account that files new BPR / BK
-                                                               statements by month (shared on those two folders only)
+    gt_statements_folder_id   BANK_RECON_GT_FOLDER_ID          (none) the GT Bank statements folder (one folder per month)
+    sorter_credentials_file   BANK_RECON_SORTER_CREDENTIALS    (none) key of the service account that files new BPR / BK / GT
+                                                               statements by month (shared on those folders only)
 """
 from __future__ import annotations
 
@@ -53,6 +54,7 @@ ENV = {"auth": "BANK_RECON_AUTH",
        "bpr_statements_folder_id": "BANK_RECON_BPR_FOLDER_ID",
        "bk_statements_folder_id": "BANK_RECON_BK_FOLDER_ID",
        "im_statements_folder_id": "BANK_RECON_IM_FOLDER_ID",
+       "gt_statements_folder_id": "BANK_RECON_GT_FOLDER_ID",
        "sorter_credentials_file": "BANK_RECON_SORTER_CREDENTIALS"}
 
 
@@ -65,6 +67,7 @@ class DriveSettings:
     bpr_statements_folder_id: str = ""               # 03/12/2026: the same for BPR and BK
     bk_statements_folder_id: str = ""
     im_statements_folder_id: str = ""                # 04/12/2026: I&M (already filed as RWF / 2026-11 / ...)
+    gt_statements_folder_id: str = ""                # 16/12/2026: GT Bank (like BPR and BK)
     sorter_credentials_file: str = ""                # 03/12/2026: empty = new statements are not filed by month
     error: str = ""                                  # drive_settings.toml could not be read
     auth: str = "oauth"
@@ -113,6 +116,7 @@ def load(settings_file: Path = SETTINGS_FILE, env=None) -> DriveSettings:
                          bpr_statements_folder_id=get("bpr_statements_folder_id"),
                          bk_statements_folder_id=get("bk_statements_folder_id"),
                          im_statements_folder_id=get("im_statements_folder_id"),
+                         gt_statements_folder_id=get("gt_statements_folder_id"),
                          sorter_credentials_file=get("sorter_credentials_file"), error=error,
                          auth=get("auth", "oauth").lower(),
                          oauth_client_file=path("oauth_client_file", DEFAULT_OAUTH_CLIENT),
